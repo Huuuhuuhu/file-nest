@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "file-nest"
+version = "1.0.0"
+description = "A personal file and rich-text shelf, powered by Copyparty"
+requires-python = ">=3.11"
+dependencies = [
+  "copyparty==1.20.23",
+  "starlette>=0.47,<1",
+  "uvicorn>=0.35,<1",
+  "httpx>=0.28,<1",
+  "nh3>=0.3,<1",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "psutil>=7,<8"]
+
+[tool.setuptools.packages.find]
+include = ["file_nest*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/backend"]
+asyncio_mode = "auto"

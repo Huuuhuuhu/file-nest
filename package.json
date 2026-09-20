@@ -1,0 +1,38 @@
+{
+  "name": "file-nest",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vue-tsc --noEmit && vite build && node scripts/licenses.mjs",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "format": "prettier --write src tests/**/*.ts scripts/**/*.mjs *.ts *.json",
+    "format:check": "prettier --check src tests/**/*.ts scripts/**/*.mjs *.ts *.json"
+  },
+  "dependencies": {
+    "@lucide/vue": "1.47.0",
+    "@tiptap/extension-highlight": "^3.0.0",
+    "@tiptap/extension-image": "^3.0.0",
+    "@tiptap/extension-table": "^3.0.0",
+    "@tiptap/extension-text-align": "^3.0.0",
+    "@tiptap/extension-text-style": "^3.0.0",
+    "@tiptap/starter-kit": "^3.0.0",
+    "@tiptap/vue-3": "^3.0.0",
+    "clipboard-polyfill": "4.1.1",
+    "dompurify": "^3.3.0",
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "@types/node": "^24.0.0",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "jsdom": "^27.0.0",
+    "prettier": "3.6.2",
+    "typescript": "~5.9.0",
+    "vite": "^7.0.0",
+    "vitest": "^5.0.1",
+    "vue-tsc": "^3.0.0"
+  }
+}

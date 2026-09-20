@@ -1,0 +1,7 @@
+src/vendor/
+node_modules/
+dist/
+.cache/
+.local/
+licenses/
+package-lock.json

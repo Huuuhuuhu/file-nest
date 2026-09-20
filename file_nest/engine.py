@@ -1,0 +1,199 @@
+"""Manage an unmodified, pinned Copyparty process. Never buffer file transfers."""
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+import socket
+import sys
+from argparse import Namespace
+from http.cookies import SimpleCookie
+from urllib.parse import quote
+
+import httpx
+from copyparty.pwhash import PWHash
+from starlette.exceptions import HTTPException
+
+from .config import Settings, private_write
+
+HASH_ALGORITHM = "scrypt,13,2,8,1,64"
+
+
+def password_hash(password: str, salt: str) -> str:
+    # Reuse Copyparty's exact password format; disable its plaintext cache here.
+    return PWHash(Namespace(ah_alg=HASH_ALGORITHM, ah_salt=salt))._hash(password)
+
+
+def valid_password(password: object) -> str:
+    if not isinstance(password, str) or not 10 <= len(password.encode("utf-8")) <= 64:
+        raise HTTPException(400, "密码需为 10–64 个 UTF-8 字节；大小写和空格会原样保留")
+    if any(ord(c) < 32 for c in password):
+        raise HTTPException(400, "密码不能包含换行或控制字符")
+    return password
+
+
+def safe_path(value: str) -> str:
+    if not isinstance(value, str) or "\\" in value or any(ord(c) < 32 for c in value):
+        raise HTTPException(400, "路径无效")
+    if any(p in (".", "..", ".hist") for p in value.split("/")):
+        raise HTTPException(400, "路径无效")
+    return value.strip("/")
+
+
+def engine_path(path: str = "", directory: bool = False) -> str:
+    clean = safe_path(path)
+    return "/files/" + quote(clean, safe="/") + ("/" if clean and directory else "")
+
+
+class Engine:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self.process: asyncio.subprocess.Process | None = None
+        self.url = ""
+        self.client = httpx.AsyncClient(timeout=httpx.Timeout(60, read=180), trust_env=False, follow_redirects=False)
+        self.lock = asyncio.Lock()
+        self.log = None
+
+    async def initialize(self, password: str) -> None:
+        async with self.lock:
+            if self.settings.identity():
+                raise HTTPException(409, "已经设置过密码，请直接登录")
+            salt = secrets.token_hex(24)
+            hashed = await asyncio.to_thread(password_hash, valid_password(password), salt)
+            private_write(self.settings.identity_path, json.dumps({"salt": salt, "hash": hashed}))
+            await self.start()
+
+    async def start(self) -> None:
+        identity = self.settings.identity()
+        if not identity:
+            return
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        data = self.settings.data
+        config = f"""[global]
+  i: 127.0.0.1
+  p: {port}
+  e2d
+  no-fastboot
+  http-only
+  no-thumb
+  no-mtag-ff
+  no-robots
+  no-html
+  no-readme
+  no-logues
+  no-dav
+  dotpart
+  no-bauth
+  pw-urlp: A
+  log-badpwd: 0
+  # The gateway throttles the real client; all native requests share loopback.
+  ban-pw: no
+  ban-pwc: no
+  ban-403: no
+  ban-404: no
+  ban-422: no
+  ban-url: no
+  rproxy: 0
+  ah-alg: {HASH_ALGORITHM}
+  ah-salt: {identity['salt']}
+  shr: /s
+  shr-db: {(data / 'state/shares.db').as_posix()}
+  ses-db: {(data / 'state/sessions.db').as_posix()}
+  hist: {(data / 'state/index').as_posix()}
+  hash-mt: 1
+  j: 1
+  snap-wri: 30
+
+[accounts]
+  owner: {identity['hash']}
+
+[/files]
+  {(data / 'files').as_posix()}
+  accs:
+    rwmd.: owner
+"""
+        config_path = data / "state/copyparty.conf"
+        private_write(config_path, config)
+        self.log = open(data / "state/copyparty.log", "ab")
+        self.process = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "copyparty", "-c", str(config_path),
+            cwd=str(data / "state"), stdout=self.log, stderr=self.log,
+        )
+        self.url = f"http://127.0.0.1:{port}"
+        deadline = asyncio.get_running_loop().time() + 120
+        while asyncio.get_running_loop().time() < deadline:
+            if self.process.returncode is not None:
+                raise RuntimeError("Copyparty 启动失败，请检查数据目录 state/copyparty.log")
+            try:
+                r = await self.client.get(self.url + "/?ls", timeout=1)
+                if r.status_code < 500:
+                    return
+            except httpx.HTTPError:
+                pass
+            await asyncio.sleep(0.1)
+        raise RuntimeError("Copyparty 启动超时")
+
+    async def stop(self) -> None:
+        if self.process and self.process.returncode is None:
+            self.process.terminate()
+            try:
+                await asyncio.wait_for(self.process.wait(), 5)
+            except asyncio.TimeoutError:
+                self.process.kill()
+                await self.process.wait()
+        if self.log:
+            self.log.close()
+            self.log = None
+
+    async def close(self) -> None:
+        await self.stop()
+        await self.client.aclose()
+
+    async def request(self, method: str, path: str, token: str = "", **kwargs) -> httpx.Response:
+        await self.ensure_ready()
+        headers = {"PW": token} if token else {}
+        # Shared httpx client must never carry cookies between owners and public shares.
+        headers["Cookie"] = ""
+        headers.update(kwargs.pop("headers", {}))
+        try:
+            r = await self.client.request(method, self.url + path, headers=headers, **kwargs)
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "文件服务暂时不可用，请稍后重试") from exc
+        return r
+
+    async def ensure_ready(self) -> None:
+        if not self.settings.identity():
+            raise HTTPException(503, "文件服务尚未就绪")
+        if not self.process or self.process.returncode is not None:
+            async with self.lock:
+                if not self.process or self.process.returncode is not None:
+                    await self.stop()
+                    try:
+                        await self.start()
+                    except RuntimeError as exc:
+                        raise HTTPException(503, "文件服务重启失败，请检查运行日志") from exc
+
+    async def login(self, password: str) -> str:
+        if not isinstance(password, str) or len(password.encode("utf-8")) > 64:
+            raise HTTPException(401, "密码不正确")
+        r = await self.request("POST", "/", files={"act": (None, "login"), "cppwd": (None, password)})
+        cookie = SimpleCookie()
+        for value in r.headers.get_list("set-cookie"):
+            cookie.load(value)
+        item = cookie.get("cppwd")
+        if not item or item.value == "x":
+            raise HTTPException(401, "密码不正确")
+        token = item.value
+        check = await self.request("GET", "/files/?ls", token)
+        if check.status_code != 200 or check.json().get("acct") != "owner":
+            raise HTTPException(401, "密码不正确")
+        return token
+
+
+def checked(response: httpx.Response) -> httpx.Response:
+    if response.status_code >= 400:
+        messages = {400: "操作不成功，请检查名称或所选内容", 401: "登录已失效，请重新登录", 403: "没有访问权限", 404: "内容已被移动或删除", 409: "名称冲突，请换一个名称", 413: "内容超过允许大小", 507: "存储空间不足"}
+        raise HTTPException(response.status_code, messages.get(response.status_code, "文件操作失败，请稍后重试"))
+    return response
