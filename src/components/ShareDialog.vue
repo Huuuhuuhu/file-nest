@@ -68,7 +68,6 @@ async function copy(value: string, name: string) {
       <span class="feature-icon"><Link :size="24" /></span>
       <div>
         <h3>{{ title }}</h3>
-        <p>让内容在另一端接着用</p>
       </div>
     </div>
     <form v-if="!result" class="form-body" @submit.prevent="create">
@@ -112,7 +111,7 @@ async function copy(value: string, name: string) {
       </footer>
     </form>
     <div v-else class="form-body">
-      <div class="success-note"><Check :size="18" />分享链接已就绪</div>
+      <div class="success-note"><Check :size="18" />分享链接已创建</div>
       <label class="field"
         >分享页面
         <div class="copy-field">

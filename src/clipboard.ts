@@ -224,6 +224,6 @@ export async function copyText(value: Pick<NoteDraft, 'kind' | 'text' | 'html'>)
       ])
     }
   } catch {
-    throw new Error('浏览器未允许富文本复制，请选中正文后复制；内容已安全保存在这里')
+    throw new Error('浏览器未允许富文本复制，请选中正文后手动复制')
   }
 }

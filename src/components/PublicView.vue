@@ -82,7 +82,7 @@ onMounted(load)
     <header class="public-header">
       <a href="/" class="brand"
         ><span class="brand-mark"><Layers :size="23" /></span><span>File Nest</span></a
-      ><span class="muted">分享，让内容流动起来</span>
+      ><span class="muted">分享</span>
     </header>
     <main class="public-main">
       <div v-if="loading && !share" class="empty-state">
@@ -91,12 +91,11 @@ onMounted(load)
       </div>
       <div v-else-if="!share" class="empty-state">
         <span class="empty-icon"><AlertCircle :size="34" /></span>
-        <h1>这份分享已无法访问</h1>
+        <h1>分享无法访问</h1>
         <p>{{ error }}</p>
       </div>
       <template v-else>
         <div class="public-intro">
-          <span class="eyebrow">SHARED WITH YOU</span>
           <h1>{{ share.title }}</h1>
           <p>
             {{ share.expires ? '有效期至 ' + formatDate(share.expires) : '永久有效'
@@ -105,7 +104,7 @@ onMounted(load)
         </div>
         <form v-if="locked" class="unlock-form" @submit.prevent="unlock">
           <span class="empty-icon"><LockKeyhole :size="30" /></span>
-          <h2>输入密码，打开分享</h2>
+          <h2>请输入分享密码</h2>
           <input
             v-model="password"
             class="input"
@@ -174,8 +173,6 @@ onMounted(load)
         </template>
       </template>
     </main>
-    <footer class="public-footer">
-      <Layers :size="14" /> File Nest · 你的文件与文本，随时接着用。
-    </footer>
+    <footer class="public-footer"><Layers :size="14" /> File Nest</footer>
   </div>
 </template>

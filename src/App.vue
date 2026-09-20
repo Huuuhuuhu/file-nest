@@ -35,9 +35,6 @@ import {
   LoaderCircle,
   UploadCloud,
   AlignLeft,
-  ShieldCheck,
-  HardDrive,
-  Files,
 } from '@lucide/vue'
 import { api, post, fileURL, formatDate, download } from './api'
 import type { FileEntry, Note, Share } from './types'
@@ -485,22 +482,18 @@ onBeforeUnmount(() => {
   <PublicView v-if="publicId" :id="publicId" />
   <div v-else-if="booting" class="boot-screen">
     <span class="brand-mark"><Layers :size="26" /></span><LoadingSpinner size="small" />
-    <p>正在打开你的空间…</p>
+    <p>正在加载…</p>
   </div>
   <div v-else-if="!authenticated" class="login-page">
     <div class="login-brand brand">
       <span class="brand-mark"><Layers :size="24" /></span><span>File Nest</span>
     </div>
     <main class="login-card">
-      <div class="login-emblem"><Layers :size="34" :stroke-width="1.5" /></div>
-      <span class="eyebrow">YOUR PERSONAL SPACE</span>
-      <h1>{{ initialized ? '欢迎回来' : '给你的空间一把钥匙' }}</h1>
-      <p>
-        {{ initialized ? '文件与文本，都在这里等你。' : '设置一个访问密码，开始收纳文件与灵感。' }}
-      </p>
+      <h1>{{ initialized ? '登录' : '设置访问密码' }}</h1>
+      <p v-if="!initialized">首次使用，请设置登录密码。</p>
       <form @submit.prevent="login">
         <label class="field"
-          >{{ initialized ? '访问密码' : '设置访问密码' }}
+          >密码
           <div class="password-field">
             <input
               v-model="loginPassword"
@@ -541,14 +534,11 @@ onBeforeUnmount(() => {
           :disabled="loginBusy || (!initialized && !setupAllowed)"
         >
           <LoaderCircle v-if="loginBusy" class="spin" :size="18" /><span>{{
-            loginBusy ? '正在打开…' : initialized ? '进入我的空间' : '创建我的空间'
-          }}</span
-          ><MoveRight v-if="!loginBusy" :size="18" />
+            loginBusy ? '请稍候…' : initialized ? '登录' : '保存密码'
+          }}</span>
         </button>
       </form>
-      <div class="login-footnote"><ShieldCheck :size="15" />只属于你的文件与文本空间</div>
     </main>
-    <footer>你的文件与文本，随时接着用。</footer>
   </div>
   <div
     v-else
@@ -572,12 +562,11 @@ onBeforeUnmount(() => {
     <aside class="sidebar" :class="{ open: mobileNav }">
       <a class="brand" href="/" @click.prevent="navigate('files')"
         ><span class="brand-mark"><Layers :size="24" /></span
-        ><span>File Nest<small>文件与文本，随时接着用</small></span></a
+        ><span>File Nest<small>文件与文本</small></span></a
       >
       <button class="button sidebar-upload" @click="chooseUpload()">
         <Plus :size="20" />上传文件
       </button>
-      <div class="nav-label">我的空间</div>
       <nav aria-label="主导航">
         <button
           v-for="item in tabs"
@@ -592,7 +581,7 @@ onBeforeUnmount(() => {
       </nav>
       <div class="sidebar-bottom">
         <div class="private-space">
-          <span class="status-dot" /><span>私人空间</span><LockKeyhole :size="13" />
+          <span class="status-dot" /><span>默认私有</span><LockKeyhole :size="13" />
         </div>
         <div class="account-row">
           <span class="avatar">我</span>
@@ -640,18 +629,10 @@ onBeforeUnmount(() => {
         <template v-if="tab === 'files'">
           <div class="section-heading">
             <div>
-              <span class="eyebrow">YOUR FILES, WITHIN REACH</span>
               <h1>
                 {{ query ? '搜索结果' : path ? path.split('/').pop() : '全部文件'
                 }}<span class="count-pill">{{ files.length }}</span>
               </h1>
-              <p>
-                {{
-                  query
-                    ? '在你的文件空间中找到这些内容。'
-                    : '收好每一份文件，在需要的时候轻松找到。'
-                }}
-              </p>
             </div>
             <div class="button-row heading-actions">
               <button class="button secondary" @click="showDialog('mkdir')">
@@ -724,7 +705,7 @@ onBeforeUnmount(() => {
                 :stroke-width="1.4"
             /></span>
             <h2>
-              {{ query ? '没有找到相关文件' : path ? '这个文件夹还很安静' : '给文件一个新落点' }}
+              {{ query ? '没有找到相关文件' : path ? '文件夹为空' : '暂无文件' }}
             </h2>
             <p>{{ query ? '换个关键词试试。' : '把文件拖到这里，或选择文件上传。' }}</p>
             <button v-if="!query" class="button" @click="chooseUpload()">
@@ -831,19 +812,17 @@ onBeforeUnmount(() => {
         <template v-else-if="tab === 'texts'">
           <div class="section-heading">
             <div>
-              <span class="eyebrow">PICK UP WHERE YOU LEFT OFF</span>
               <h1>
                 我的文本<span class="count-pill">{{ notes.length }}</span>
               </h1>
-              <p>贴进来，存起来。在另一台设备上接着用。</p>
             </div>
             <button class="button" @click="newText"><Plus :size="19" />新建文本</button>
           </div>
           <p v-if="error" class="notice error">{{ error }}</p>
           <div v-if="!notes.length && !loading" class="empty-state">
             <span class="empty-icon"><AlignLeft :size="34" /></span>
-            <h2>{{ query ? '没有找到相关文本' : '让文字在设备间自由流动' }}</h2>
-            <p>一段文字、一份清单，或带格式的内容。纯文本原样保留，富文本保留常用格式。</p>
+            <h2>{{ query ? '没有找到相关文本' : '暂无文本' }}</h2>
+            <p>{{ query ? '换个关键词试试。' : '点击“新建文本”，输入或粘贴内容。' }}</p>
             <button v-if="!query" class="button" @click="newText">
               <Plus :size="18" />新建文本
             </button>
@@ -881,18 +860,16 @@ onBeforeUnmount(() => {
         <template v-else-if="tab === 'shares'">
           <div class="section-heading">
             <div>
-              <span class="eyebrow">A LITTLE MORE CONNECTED</span>
               <h1>
                 我的分享<span class="count-pill">{{ shares.length }}</span>
               </h1>
-              <p>分享出去的内容，始终由你掌握。</p>
             </div>
           </div>
           <p v-if="error" class="notice error">{{ error }}</p>
           <div v-if="!visibleShares.length && !loading" class="empty-state">
             <span class="empty-icon"><Link :size="34" /></span>
-            <h2>还没有分享</h2>
-            <p>在文件或文本旁点一下分享，链接就准备好了。</p>
+            <h2>{{ query ? '没有找到相关分享' : '暂无分享' }}</h2>
+            <p>{{ query ? '换个关键词试试。' : '选择文件或文本，点击“分享”生成链接。' }}</p>
           </div>
           <div class="share-list">
             <article v-for="share in visibleShares" :key="share.id" class="share-item">
@@ -933,7 +910,7 @@ onBeforeUnmount(() => {
         <Transfers v-else @choose="chooseUpload()" @open="navigate('files', $event)" />
       </main>
       <footer class="workspace-footer">
-        <span>File Nest</span><span>文件有处可放，文字有处可留。</span>
+        <span>File Nest</span>
       </footer>
     </div>
     <input
@@ -955,7 +932,7 @@ onBeforeUnmount(() => {
     <div v-if="dragDepth" class="drop-overlay">
       <div>
         <UploadCloud :size="46" />
-        <h2>松开，文件就到这里了</h2>
+        <h2>松开鼠标上传文件</h2>
         <p>上传到 {{ path || '全部文件' }}</p>
       </div>
     </div>

@@ -174,12 +174,6 @@ button {
   font-size: 12px;
   line-height: 1.8;
 }
-.eyebrow {
-  font-size: 10px;
-  letter-spacing: 1.65px;
-  font-weight: 650;
-  color: var(--muted);
-}
 .brand {
   display: flex;
   align-items: center;
@@ -234,13 +228,6 @@ button {
   justify-content: flex-start;
   padding-left: 20px;
   box-shadow: 0 4px 12px #2587e81c;
-}
-.nav-label {
-  font-size: 10px;
-  letter-spacing: 1.5px;
-  color: var(--muted);
-  padding: 0 17px;
-  margin-bottom: 12px;
 }
 .sidebar nav {
   display: flex;
@@ -1417,38 +1404,25 @@ button {
   padding: 35px 48px;
   display: flex;
   flex-direction: column;
-  background: radial-gradient(ellipse at 50% 45%, #e6f1ff55, transparent 60%), var(--canvas);
+  background: var(--canvas);
 }
 .login-brand {
   font-size: 20px;
 }
 .login-card {
   margin: auto;
-  max-width: 410px;
+  max-width: 380px;
   width: 100%;
-  padding: 40px 37px;
+  padding: 32px;
   background: var(--surfacePrimary);
   border: 1px solid var(--line);
-  border-radius: 22px;
-  box-shadow: 0 12px 50px #2d5a9610;
-  text-align: center;
-}
-.login-emblem {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 72px;
-  height: 72px;
-  border-radius: 21px;
-  background: var(--blue-soft);
-  color: var(--primaryColor);
-  margin: 0 auto 26px;
+  border-radius: 14px;
+  text-align: left;
 }
 .login-card h1 {
-  font-size: 27px;
-  font-weight: 620;
-  letter-spacing: -0.7px;
-  margin: 12px 0;
+  font-size: 23px;
+  font-weight: 600;
+  margin: 0 0 8px;
 }
 .login-card > p {
   font-size: 12px;
@@ -1461,26 +1435,10 @@ button {
 }
 .login-submit {
   width: 100%;
-  justify-content: space-between;
+  justify-content: center;
   margin-top: 23px;
   min-height: 45px;
   padding: 12px 17px;
-}
-.login-footnote {
-  border-top: 1px solid var(--line);
-  padding-top: 22px;
-  margin-top: 27px;
-  display: flex;
-  justify-content: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 10px;
-}
-.login-page > footer {
-  text-align: center;
-  font-size: 11px;
-  color: var(--muted);
-  padding-top: 25px;
 }
 .public-shell {
   min-height: 100vh;
@@ -1764,17 +1722,13 @@ button {
     font-size: 23px;
     margin: 7px 0;
   }
-  .section-heading .eyebrow {
-    font-size: 8px;
-    letter-spacing: 1.2px;
-  }
   .section-heading p {
     font-size: 11px;
     max-width: 245px;
   }
   .heading-actions {
     flex-direction: row;
-    padding-top: 24px;
+    padding-top: 4px;
   }
   .heading-actions .button {
     width: 37px;
@@ -2027,7 +1981,7 @@ button {
     max-width: 365px;
   }
   .login-card h1 {
-    font-size: 25px;
+    font-size: 23px;
   }
   .login-card form {
     margin-top: 26px;
@@ -2038,9 +1992,6 @@ button {
   }
   .input {
     font-size: 16px;
-  }
-  .login-page > footer {
-    font-size: 10px;
   }
   .public-header {
     padding: 0 20px;

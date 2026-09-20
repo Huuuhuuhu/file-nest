@@ -13,7 +13,7 @@ test.beforeAll(async ({ request }) => {
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('访问密码', { exact: true }).fill(PASSWORD)
-  await page.getByRole('button', { name: '进入我的空间' }).click()
+  await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page.locator('.app-shell')).toBeVisible()
 })
 
@@ -188,7 +188,7 @@ test('responsive navigation, no overflow, passwords keep case, logout', async ({
   await page.getByRole('button', { name: '退出登录' }).click()
   await expect(page.getByLabel('访问密码', { exact: true })).toBeVisible()
   await page.getByLabel('访问密码', { exact: true }).fill(PASSWORD.toLowerCase())
-  await page.getByRole('button', { name: '进入我的空间' }).click()
+  await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText('密码不正确')
   expect(await page.getByLabel('访问密码', { exact: true }).getAttribute('autocapitalize')).toBe(
     'off',

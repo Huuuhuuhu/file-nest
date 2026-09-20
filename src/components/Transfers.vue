@@ -18,14 +18,13 @@ const labels: Record<string, string> = {
   <div class="section-heading">
     <div>
       <h1>传输</h1>
-      <p>文件各就各位，进度一目了然。</p>
     </div>
     <button class="button secondary" @click="clearCompleted">清除已完成</button>
   </div>
   <div v-if="!uploads.length" class="empty-state">
     <span class="empty-icon"><UploadCloud :size="34" /></span>
-    <h2>这里还没有传输任务</h2>
-    <p>选择文件或直接拖进来，上传进度会出现在这里。</p>
+    <h2>暂无传输任务</h2>
+    <p>上传进度会显示在这里。</p>
     <button class="button" @click="emit('choose')"><UploadCloud :size="18" />上传文件</button>
   </div>
   <div v-else class="transfer-list">
