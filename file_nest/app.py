@@ -28,6 +28,7 @@ from .engine import Engine, checked, engine_path, safe_path, password_hash, vali
 from .accounts import username, avatar, profile
 from .store import Store
 from .texts import ASSET, present_note, sanitize_html
+from .storage import account_root, quota_error, snapshot
 
 COOKIE = "fn_session"
 MAX_JSON = 20 * 1024 * 1024
@@ -84,6 +85,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     account_lock = asyncio.Lock()
     attempts: dict[str, list[float]] = {}
     archive_tickets: dict[str, dict] = {}
+    quota_reservations: dict[tuple[str, str, str, int], float] = {}
 
     @asynccontextmanager
     async def lifespan(app):
@@ -205,6 +207,24 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if not user or not user["avatar"]:
             raise HTTPException(404, "尚未设置头像")
         return Response(user["avatar"], media_type="image/png")
+
+    def storage_for(session: dict) -> dict:
+        user = store.one("SELECT storage_limit FROM users WHERE id=?", (session["user_id"],))
+        return snapshot(settings.data, session["user_id"], int(user["storage_limit"] if user else 0))
+
+    async def storage(request):
+        session = owner(request)
+        if request.method == "GET":
+            return JSONResponse(storage_for(session))
+        data = await body(request, 4096)
+        limit = data.get("limit")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+            raise HTTPException(400, "存储上限必须是大于等于 0 的整数，0 表示不限额")
+        current = storage_for(session)
+        if limit and limit < current["used"]:
+            raise HTTPException(409, "存储上限不能小于当前已使用空间")
+        store.db.execute("UPDATE users SET storage_limit=? WHERE id=?", (limit, session["user_id"]))
+        return JSONResponse(storage_for(session))
 
     async def change_password(request):
         session = owner(request)
@@ -372,6 +392,21 @@ def create_app(settings: Settings | None = None) -> Starlette:
         url = engine_path(path, trailing, session["user_id"])
         if request.method == "POST" and request.headers.get("content-type", "").split(";")[0] == "application/json":
             payload = await body(request, 512 * 1024)
+            if isinstance(payload.get("size"), int) and payload.get("size", 0) >= 0:
+                user = store.one("SELECT storage_limit FROM users WHERE id=?", (session["user_id"],))
+                limit = int(user["storage_limit"] if user else 0)
+                if limit:
+                    now = time.time()
+                    for key, expires in list(quota_reservations.items()):
+                        if expires < now:
+                            quota_reservations.pop(key, None)
+                    reservation_key = (session["user_id"], path, str(payload.get("name", "")), payload["size"])
+                    reserved = sum(size for (user_id, _path, _name, size), _expires in quota_reservations.items() if user_id == session["user_id"] and (_path, _name, size) != reservation_key[1:])
+                    current = storage_for(session)
+                    message = quota_error({"used": current["used"], "quota": limit}, reserved + payload["size"])
+                    if message:
+                        raise HTTPException(507, message)
+                    quota_reservations[reservation_key] = now + 600
             # Native reload briefly refuses handshakes; retry this idempotent operation only.
             deadline = time.monotonic() + 15
             while True:
@@ -380,6 +415,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
                     break
                 await asyncio.sleep(0.15)
             result = checked(response).json()
+            if isinstance(payload.get("size"), int) and not result.get("hash"):
+                quota_reservations.pop((session["user_id"], path, str(payload.get("name", "")), payload["size"]), None)
             prefix = "/" + volume(session["user_id"]) + "/"
             if not isinstance(result.get("purl"), str) or not result["purl"].startswith(prefix):
                 raise HTTPException(502, "上传服务返回了无效路径")
@@ -595,6 +632,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/login", login, methods=["POST"]), Route("/api/logout", logout, methods=["POST"]),
         Route("/api/register", register, methods=["POST"]),
         Route("/api/me", me, methods=["GET", "PUT"]), Route("/api/me/avatar", my_avatar),
+        Route("/api/storage", storage, methods=["GET", "PUT"]),
         Route("/api/me/password", change_password, methods=["POST"]),
         Route("/api/files", files), Route("/api/files/mkdir", mkdir, methods=["POST"]),
         Route("/api/files/move", move, methods=["POST"]), Route("/api/files/delete", delete_files, methods=["POST"]),

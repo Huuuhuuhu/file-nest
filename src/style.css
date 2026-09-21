@@ -251,6 +251,72 @@ button {
   margin-top: auto;
   padding-top: 40px;
 }
+.storage-dashboard {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 16px;
+  grid-template-rows: auto 4px;
+  align-items: center;
+  column-gap: 9px;
+  width: 100%;
+  padding: 11px 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surfaceSecondary);
+  text-align: left;
+}
+.storage-dashboard:hover {
+  border-color: #cbd9e9;
+  background: var(--hover);
+}
+.storage-dashboard-icon {
+  grid-row: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--blue-soft);
+  color: var(--primaryColor);
+}
+.storage-dashboard-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.storage-dashboard-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.storage-dashboard-copy span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.storage-dashboard-action {
+  color: var(--muted);
+}
+.storage-dashboard-bar {
+  grid-column: 1 / -1;
+  display: block;
+  height: 4px;
+  margin-top: 7px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--line);
+}
+.storage-dashboard-bar i,
+.storage-progress i,
+.storage-type-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primaryColor);
+  transition: width 0.2s;
+}
 .account-row {
   border-top: 1px solid var(--line);
   padding: 16px 7px;
@@ -1181,6 +1247,149 @@ button {
 }
 .form-body {
   padding: 23px 24px 0;
+}
+.storage-details {
+  padding: 0 24px 24px;
+}
+.storage-overview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.storage-overview > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surfaceSecondary);
+}
+.storage-overview strong {
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 650;
+}
+.storage-overview small,
+.server-storage-card small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.storage-progress {
+  height: 8px;
+  margin: 16px 0 22px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--line);
+}
+.storage-progress i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primaryColor);
+}
+.storage-section {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.storage-section h3 {
+  margin-bottom: 13px;
+  font-size: 13px;
+}
+.storage-type {
+  margin: 11px 0;
+}
+.storage-type > div:first-child,
+.server-storage-card > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.storage-type > div:first-child span:first-child {
+  color: var(--ink);
+}
+.storage-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.storage-dot.image {
+  background: #2587e8;
+}
+.storage-dot.video {
+  background: #8e6bea;
+}
+.storage-dot.audio {
+  background: #ef9d45;
+}
+.storage-dot.archive {
+  background: #36a77a;
+}
+.storage-dot.document {
+  background: #e26c87;
+}
+.storage-dot.code {
+  background: #65778f;
+}
+.storage-type-track {
+  height: 5px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--surfaceSecondary);
+}
+.storage-type-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--muted);
+}
+.storage-type-track i.image {
+  background: #2587e8;
+}
+.storage-type-track i.video {
+  background: #8e6bea;
+}
+.storage-type-track i.audio {
+  background: #ef9d45;
+}
+.storage-type-track i.archive {
+  background: #36a77a;
+}
+.storage-type-track i.document {
+  background: #e26c87;
+}
+.storage-type-track i.code {
+  background: #65778f;
+}
+.storage-empty {
+  font-size: 12px;
+}
+.server-storage-card {
+  padding: 12px;
+  border-radius: 9px;
+  background: var(--surfaceSecondary);
+}
+.server-storage-card small {
+  display: block;
+  margin-top: 8px;
+}
+.server-storage-card .storage-type-track i {
+  background: #65778f;
+}
+.storage-limit {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.storage-limit .fineprint {
+  margin-top: 8px;
 }
 .field {
   display: flex;

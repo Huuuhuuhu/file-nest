@@ -32,7 +32,7 @@ import {
   AlignLeft,
 } from '@lucide/vue'
 import { api, post, fileURL, formatDate, download, setActingUser } from './api'
-import type { FileEntry, Note, NoteSummary, Share, User } from './types'
+import type { FileEntry, Note, NoteSummary, Share, StorageSummary, User } from './types'
 import { addUploads, restoreUploads, uploads, resetUploads } from './up2k'
 import { copyText, cleanHTML } from './clipboard'
 import { getHumanReadableFilesize as size } from './vendor/quantum/filesizes.js'
@@ -48,6 +48,7 @@ import Avatar from './components/Avatar.vue'
 import AuthView from './components/AuthView.vue'
 import ProfileDialog from './components/ProfileDialog.vue'
 import UploadButton from './components/UploadButton.vue'
+import StorageDashboard from './components/StorageDashboard.vue'
 import { droppedFiles } from './droppedFiles'
 import { useFileDrag, isInternalDrag } from './fileDrag'
 
@@ -65,7 +66,10 @@ const initialized = ref(true),
   setupAllowed = ref(true),
   loginError = ref('')
 const user = ref<User | null>(null),
-  profileOpen = ref(false)
+  profileOpen = ref(false),
+  storageSummary = ref<StorageSummary | null>(null),
+  storageOpen = ref(false),
+  storageLoading = ref(false)
 const avatarURL = computed(() =>
   user.value?.avatar ? `/api/me/avatar?v=${user.value.id}-${user.value.updated}` : undefined,
 )
@@ -252,6 +256,22 @@ async function loggedIn(value: User) {
   authenticated.value = true
   restoreUploads(value.id)
   await load()
+  void loadStorage()
+}
+async function loadStorage() {
+  if (!authenticated.value || !user.value) return
+  storageLoading.value = true
+  try {
+    storageSummary.value = await api<StorageSummary>('/api/storage')
+  } catch (err: any) {
+    if (storageOpen.value) notify(err.message)
+  } finally {
+    storageLoading.value = false
+  }
+}
+function openStorage() {
+  storageOpen.value = true
+  void loadStorage()
 }
 function profileSaved(value: User, message: string) {
   user.value = value
@@ -275,6 +295,8 @@ function expired() {
   dragDepth.value = 0
   setActingUser('')
   user.value = null
+  storageSummary.value = null
+  storageOpen.value = false
   profileOpen.value = false
   loadVersion++
   authenticated.value = false
@@ -392,6 +414,7 @@ async function performAction() {
     selected.value = new Set()
     notify(d.type === 'revoke' ? '分享已取消' : '操作完成')
     await load()
+    if (d.type === 'delete') void loadStorage()
   } catch (err: any) {
     actionError.value = err.message
   } finally {
@@ -512,6 +535,7 @@ function popstate() {
 }
 function uploadDone() {
   if (tab.value === 'files') void load()
+  void loadStorage()
 }
 onMounted(async () => {
   if (publicId) {
@@ -596,6 +620,19 @@ onBeforeUnmount(() => {
         </button>
       </nav>
       <div class="sidebar-bottom">
+        <StorageDashboard
+          :summary="storageSummary"
+          :open="storageOpen"
+          :loading="storageLoading"
+          @open="openStorage"
+          @close="storageOpen = false"
+          @saved="
+            (value) => {
+              storageSummary = value
+              notify('存储上限已更新')
+            }
+          "
+        />
         <div class="account-row">
           <button class="account-profile" @click="profileOpen = true">
             <Avatar :src="avatarURL" /><strong>{{ user?.username }}</strong>

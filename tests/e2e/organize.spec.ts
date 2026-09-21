@@ -17,6 +17,33 @@ test.beforeAll(async ({ request, browserName }) => {
   expect(registered.ok()).toBeTruthy()
   cookies = (await request.storageState()).cookies
 })
+
+test('storage dashboard shows file-only usage, disk status and editable quota', async ({
+  page,
+  browserName,
+}) => {
+  if (browserName === 'webkit') await page.getByRole('button', { name: '打开导航' }).click()
+  const dashboard = page.getByRole('button', { name: '打开存储空间', exact: true })
+  await expect(dashboard).toBeVisible()
+  await expect(dashboard).toContainText('文件存储')
+  await dashboard.click()
+  const dialog = page.getByRole('dialog', { name: '存储空间' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('文件类型')
+  await expect(dialog).toContainText('服务器磁盘')
+  await expect(dialog).toContainText('可用')
+  await expect(dialog.getByText('只统计文件内容，不包含文本、分享和传输记录。')).toBeVisible()
+  const input = dialog.getByLabel('存储上限（GB，0 表示不限额）', { exact: false })
+  await input.fill('1')
+  await dialog.getByRole('button', { name: '保存上限', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await expect(page.getByRole('status')).toHaveText('存储上限已更新')
+  await dialog.getByText('关闭', { exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await dashboard.click()
+  await expect(page.getByRole('dialog', { name: '存储空间' })).toContainText('1.0 GB')
+  await page.getByRole('dialog', { name: '存储空间' }).getByText('关闭', { exact: true }).click()
+})
 test.beforeEach(async ({ page, context }) => {
   await context.addCookies(cookies)
   await page.goto('/')

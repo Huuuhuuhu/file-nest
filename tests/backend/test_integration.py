@@ -99,6 +99,22 @@ def test_empty_repeated_chunk_conflicts_and_unsafe_filenames(client):
     assert invalid.status_code == 400  # Slashes in a file name are invalid on both platforms.
 
 
+def test_storage_breakdown_disk_info_and_quota(client):
+    before = client.get("/api/storage")
+    assert before.status_code == 200, before.text
+    initial = before.json()
+    assert initial["used"] == sum(item["bytes"] for item in initial["breakdown"])
+    assert initial["files"] == sum(item["files"] for item in initial["breakdown"])
+    assert initial["disk"]["total"] is not None
+    limit = initial["used"] + 1
+    assert client.put("/api/storage", json={"limit": limit}).status_code == 200
+    body = {"name": "over-quota.txt", "size": 2, "lmod": 1780000000, "hash": ["AA"]}
+    rejected = client.post("/engine/files/", json=body)
+    assert rejected.status_code == 507, rejected.text
+    assert client.put("/api/storage", json={"limit": 0}).status_code == 200
+    assert client.put("/api/storage", json={"limit": initial["used"] - 1}).status_code == 409
+
+
 def test_file_operations_and_search(client):
     assert client.post("/api/files/mkdir", json={"path": "", "name": "资料"}).status_code == 200
     upload(client, "A%20 #文档.md", b"## source", "资料/")

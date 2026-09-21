@@ -41,3 +41,19 @@ export interface NoteDraft {
   html: string
   revision?: number
 }
+
+export interface StorageBreakdown {
+  key: string
+  label: string
+  bytes: number
+  files: number
+}
+
+export interface StorageSummary {
+  used: number
+  files: number
+  quota: number
+  unlimited: boolean
+  breakdown: StorageBreakdown[]
+  disk: { total: number | null; used: number | null; free: number | null; simulated: boolean }
+}

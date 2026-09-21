@@ -17,7 +17,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS users (
               id TEXT PRIMARY KEY, username TEXT NOT NULL, username_key TEXT NOT NULL UNIQUE,
               password TEXT NOT NULL, prefixed INTEGER NOT NULL DEFAULT 1,
-              avatar BLOB, updated REAL NOT NULL, created REAL NOT NULL
+              avatar BLOB, updated REAL NOT NULL, created REAL NOT NULL,
+              storage_limit INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS sessions (
               id TEXT PRIMARY KEY, scope TEXT NOT NULL, engine_token TEXT NOT NULL,
@@ -39,6 +40,8 @@ class Store:
             if "user_id" not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT NOT NULL DEFAULT 'owner'")
             self.db.execute(f"CREATE INDEX IF NOT EXISTS {table}_user ON {table}(user_id)")
+        if "storage_limit" not in {r[1] for r in self.db.execute("PRAGMA table_info(users)")}:
+            self.db.execute("ALTER TABLE users ADD COLUMN storage_limit INTEGER NOT NULL DEFAULT 0")
         if __import__("os").name != "nt":
             path.chmod(0o600)
 
