@@ -787,6 +787,8 @@ button {
   gap: 20px;
 }
 .note-card {
+  display: flex;
+  flex-direction: column;
   background: var(--surfacePrimary);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -801,21 +803,17 @@ button {
 }
 .note-card-main {
   padding: 23px 23px 10px;
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  align-items: stretch;
   text-align: left;
   background: none;
   width: 100%;
   min-height: 205px;
 }
-.note-card-type {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  font-size: 10px;
-  color: #9a89b2;
-  margin-bottom: 17px;
-}
-.note-card h2 {
+.note-card-title {
+  flex-shrink: 0;
   font-size: 15px;
   font-weight: 600;
   line-height: 1.5;
@@ -825,16 +823,20 @@ button {
   -webkit-box-orient: vertical;
   margin-bottom: 10px;
 }
-.note-card-main > p {
+.note-preview {
+  height: 126px;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-align: start;
+  mask-image: linear-gradient(to bottom, #000 85%, transparent);
+}
+.literal-preview {
   font-size: 12px;
   color: var(--muted);
   line-height: 1.9;
   white-space: pre-wrap;
   word-break: break-word;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  tab-size: 4;
 }
 .note-card footer {
   margin: 0 20px;
@@ -1132,44 +1134,6 @@ button {
 .note-title::placeholder {
   color: #b0b9c5;
 }
-.editor-caption {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 15px;
-}
-.type-pill {
-  font-size: 10px;
-  color: var(--muted);
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  background: var(--surfaceSecondary);
-  padding: 5px 9px;
-  border-radius: 6px;
-}
-.plain-editor {
-  display: block;
-  width: 100%;
-  min-height: 300px;
-  max-height: 50vh;
-  resize: vertical;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--canvas);
-  padding: 18px;
-  color: var(--ink);
-  font:
-    13px/1.9 'SFMono-Regular',
-    Consolas,
-    'Microsoft YaHei',
-    monospace;
-  tab-size: 4;
-}
-.plain-editor::placeholder {
-  color: #a6b0bd;
-}
 .editor-toolbar {
   display: flex;
   gap: 3px;
@@ -1212,6 +1176,7 @@ button {
   padding: 18px;
   background: #fff;
   color: #283247;
+  tab-size: 4;
 }
 .rich-body {
   font-size: 14px;
@@ -1290,6 +1255,32 @@ button {
   border-top: 1px solid #e5e9f0;
   margin: 1.5em 0;
 }
+.rich-body ul,
+.rich-body ol {
+  padding-left: 1.6em;
+}
+.note-preview.rich-body {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink);
+}
+.note-preview > :first-child {
+  margin-top: 0;
+}
+.note-preview img {
+  max-height: 100px;
+  width: auto;
+  object-fit: contain;
+}
+.note-preview pre,
+.note-preview th,
+.note-preview td {
+  padding: 4px 7px;
+}
+.note-preview a {
+  color: var(--primaryColor);
+  text-decoration: underline;
+}
 .editor-status {
   display: flex;
   gap: 7px;
@@ -1313,7 +1304,7 @@ button {
 .note-view-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   padding: 19px 24px;
 }
@@ -1829,9 +1820,6 @@ button {
     min-height: 165px;
     padding: 21px 21px 12px;
   }
-  .note-card-type {
-    margin-bottom: 12px;
-  }
   .note-card footer {
     padding: 8px 0 10px;
   }
@@ -1916,21 +1904,6 @@ button {
   .note-title {
     font-size: 19px;
     padding: 21px 0 17px;
-  }
-  .editor-caption {
-    gap: 5px;
-    flex-wrap: wrap;
-  }
-  .type-pill {
-    font-size: 9px;
-  }
-  .editor-caption .text-button {
-    font-size: 11px;
-  }
-  .plain-editor {
-    min-height: 270px;
-    padding: 14px;
-    font-size: 14px;
   }
   .rich-editor {
     font-size: 15px;

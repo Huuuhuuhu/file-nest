@@ -146,6 +146,8 @@ def test_plain_text_exact_roundtrip_and_revision(client):
     assert client.put("/api/notes/" + note["id"], json=note).status_code == 200
     assert client.put("/api/notes/" + note["id"], json=note).status_code == 409
     assert any(n["id"] == note["id"] for n in client.get("/api/notes?q=Markdown").json()["items"])
+    preview = next(n for n in client.get('/api/notes').json()['items'] if n['id'] == note['id'])
+    assert preview['previewHtml'] == '' and preview['excerpt'] == note['text'][:200]
 
 
 def test_rich_text_sanitization_images_and_share(client):
@@ -157,6 +159,9 @@ def test_rich_text_sanitization_images_and_share(client):
     assert "<strong>" in note["html"] and "<table>" in note["html"]
     assert "<script" not in note["html"] and "onerror" not in note["html"] and "position" not in note["html"]
     asset = note["html"].split('src="')[1].split('"')[0]
+    preview = next(n for n in client.get('/api/notes').json()['items'] if n['id'] == note['id'])
+    assert '<h2>标题</h2>' in preview['previewHtml'] and asset in preview['previewHtml']
+    assert '<script' not in preview['previewHtml'] and 'onerror' not in preview['previewHtml']
     assert client.get(asset).content == png
     saved_cookies = dict(client.cookies)
     client.cookies.clear()
@@ -175,6 +180,20 @@ def test_rich_text_sanitization_images_and_share(client):
     assert client.delete('/api/notes/' + note["id"]).status_code == 200
     assert client.get('/api/public/' + key).status_code == 404
     assert client.get(asset).status_code == 404
+
+
+def test_note_list_previews_do_not_expand_to_full_documents(client):
+    text = '大段正文' * 10000
+    html = '<h2>长文</h2><p>' + text + '</p>'
+    response = client.post('/api/notes', json={'kind': 'rich', 'text': text, 'html': html})
+    assert response.status_code == 201
+    note = response.json()
+    preview = next(n for n in client.get('/api/notes').json()['items'] if n['id'] == note['id'])
+    assert len(preview['excerpt']) == 200 and len(preview['previewHtml']) <= 6000
+    assert preview['previewHtml'].startswith('<h2>长文</h2>')
+    assert 'text' not in preview and 'html' not in preview
+    full = client.get('/api/notes/' + note['id']).json()
+    assert full['html'] == html and full['text'] == text
 
 
 def test_native_file_share_scope_direct_download_and_revoke(client):

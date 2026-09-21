@@ -1,19 +1,24 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type BrowserContext } from '@playwright/test'
 import { randomFillSync } from 'node:crypto'
 const PASSWORD = 'Browser-Test_Aa:9m-Qz'
 const headers = { 'X-File-Nest': '1' }
+let loginCookies: Awaited<ReturnType<BrowserContext['cookies']>> = []
 
 test.beforeAll(async ({ request }) => {
   const status = await request.get('/api/status')
   if (!(await status.json()).initialized) {
     const setup = await request.post('/api/setup', { headers, data: { password: PASSWORD } })
     expect(setup.status()).toBe(200)
+  } else {
+    const login = await request.post('/api/login', { headers, data: { password: PASSWORD } })
+    expect(login.status()).toBe(200)
   }
+  // Reuse a session within each worker rather than rate-limiting our own test run.
+  loginCookies = (await request.storageState()).cookies
 })
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, context }) => {
+  await context.addCookies(loginCookies)
   await page.goto('/')
-  await page.getByLabel('访问密码', { exact: true }).fill(PASSWORD)
-  await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page.locator('.app-shell')).toBeVisible()
 })
 
@@ -51,6 +56,9 @@ test('uploads, pauses, resumes, downloads, and shares through the real engine', 
   releaseChunk()
   await task.getByRole('button', { name: '继续上传' }).click()
   await expect(task).toContainText('上传完成', { timeout: 30000 })
+  await page.reload()
+  await expect(task).toContainText('上传完成')
+  await expect(task.getByRole('button', { name: '重新选择文件' })).toHaveCount(0)
   await task.getByRole('button', { name: '打开所在文件夹' }).click()
   const row = page.locator('.file-row').filter({ hasText: name })
   await expect(row).toBeVisible()
@@ -72,6 +80,14 @@ test('uploads, pauses, resumes, downloads, and shares through the real engine', 
   await anonymous.close()
   await page.getByRole('button', { name: '完成', exact: true }).click()
   await page.screenshot({ path: `test-results/files-${browserName}.png`, fullPage: true })
+  await page.goto('/?tab=transfers')
+  await expect(task).toContainText('上传完成')
+  await page.getByRole('button', { name: '清除已完成', exact: true }).click()
+  await page.reload()
+  await expect(task).toHaveCount(0)
+  expect(
+    await (await page.request.get('/engine/files/' + encodeURIComponent(name) + '?dl')).body(),
+  ).toEqual(contents)
 })
 
 test('literal Markdown and rich HTML survive save/reopen; images stay private', async ({
@@ -80,8 +96,10 @@ test('literal Markdown and rich HTML survive save/reopen; images stay private', 
 }) => {
   await page.goto('/?tab=texts')
   await page.getByRole('button', { name: '新建文本', exact: true }).first().click()
+  await expect(page.getByRole('toolbar', { name: '文字格式' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '使用格式编辑' })).toHaveCount(0)
   const title = 'Markdown-' + browserName + '-' + Date.now()
-  const source = '## Aa:Title\n\n\t- 原文  \n```ts\nconst X = 1\n```\n'
+  const source = '## Aa:Title\r\n\n\t- 原文  \n```ts\nconst X = 1\n```\n<literal>'
   await page.getByLabel('文本标题').fill(title)
   await page.getByLabel('文本正文').evaluate((el, source) => {
     const data = new DataTransfer()
@@ -93,10 +111,15 @@ test('literal Markdown and rich HTML survive save/reopen; images stay private', 
     })
     el.dispatchEvent(event)
   }, source)
-  // Synthetic plain paste has no OS default insertion. Test the exact native value separately.
-  await page.getByLabel('文本正文').fill(source)
+  await expect(page.locator('.rich-editor')).toContainText('## Aa:Title')
+  await expect(page.locator('.rich-editor h2')).toHaveCount(0)
   await page.getByRole('button', { name: '保存文本' }).click()
-  await expect(page.locator('.plain-body')).toHaveText(source, { useInnerText: false })
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('status')).toHaveText('已保存')
+  const plainCard = page.locator('.note-card').filter({ hasText: title })
+  await expect(plainCard.locator('.literal-preview')).toHaveJSProperty('textContent', source)
+  await plainCard.locator('.note-card-main').click()
+  await expect(page.locator('.plain-body')).toHaveJSProperty('textContent', source)
   await page.getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('button', { name: '新建文本', exact: true }).first().click()
   await page.getByLabel('文本标题').fill('富文本-' + browserName)
@@ -113,7 +136,20 @@ test('literal Markdown and rich HTML survive save/reopen; images stay private', 
   })
   await expect(page.locator('.rich-editor')).toBeVisible()
   await expect(page.getByRole('button', { name: '保存文本' })).toBeEnabled()
+  await page.screenshot({ path: `test-results/editor-${browserName}.png`, fullPage: true })
   await page.getByRole('button', { name: '保存文本' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('status')).toHaveText('已保存')
+  const richCard = page
+    .locator('.note-card')
+    .filter({ hasText: '富文本-' + browserName })
+    .first()
+  await expect(richCard.locator('.note-preview h2')).toHaveText('标题')
+  await expect(richCard.locator('.note-preview strong')).toHaveText('粗体')
+  await expect(richCard.locator('.note-preview table')).toBeAttached()
+  await expect(page.locator('.note-card-type, .type-pill')).toHaveCount(0)
+  await page.screenshot({ path: `test-results/previews-${browserName}.png`, fullPage: true })
+  await richCard.locator('.note-card-main').click()
   await expect(page.locator('.saved-body h2')).toHaveText('标题')
   await expect(page.locator('.saved-body strong')).toHaveText('粗体')
   await expect(page.locator('.saved-body table')).toBeVisible()
@@ -140,6 +176,85 @@ test('literal Markdown and rich HTML survive save/reopen; images stay private', 
         'Windows WebKit lacks HTML clipboard support; actual iOS Safari clipboard remains unverified.',
     })
   } else await expect(page.getByRole('button', { name: '已复制', exact: true })).toBeVisible()
+})
+
+test('existing source text uses the same editor and supports formatting without a mode switch', async ({
+  page,
+  browserName,
+}) => {
+  const source = '## Literal\r\n  indentation\r\n\t<not-html>\r\n'
+  const created = await page.request.post('/api/notes', {
+    headers,
+    data: {
+      title: '原有文本-' + browserName,
+      kind: 'plain',
+      text: source,
+      html: '',
+    },
+  })
+  expect(created.status()).toBe(201)
+  const note = await created.json()
+  await page.goto('/?tab=texts')
+  const card = page.locator('.note-card').filter({ hasText: note.title })
+  await card.locator('.note-card-main').click()
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(page.getByRole('toolbar', { name: '文字格式' })).toBeVisible()
+  await expect(page.locator('.rich-editor h2')).toHaveCount(0)
+  await expect(page.locator('.rich-editor')).toContainText('<not-html>')
+  await page.getByLabel('文本标题').fill(note.title + '-改名')
+  await page.getByRole('button', { name: '保存文本' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const renamed = await (await page.request.get('/api/notes/' + note.id)).json()
+  expect(renamed.text).toBe(source)
+  expect(renamed.html).toBe('')
+  await card.locator('.note-card-main').click()
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  await page.getByLabel('文本正文').click()
+  // Native selection also models touch selection; desktop modifier shortcuts
+  // differ in the Windows WebKit port with an iPhone device profile.
+  await page.getByLabel('文本正文').evaluate((el) => {
+    const selection = window.getSelection()!
+    selection.selectAllChildren(el)
+    document.dispatchEvent(new Event('selectionchange'))
+  })
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+    .toContain('## Literal')
+  await page.getByRole('button', { name: '加粗', exact: true }).click()
+  await expect(page.locator('.rich-editor strong').first()).toHaveText('## Literal')
+  await page.getByRole('button', { name: '保存文本' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(card.locator('.note-preview strong').first()).toHaveText('## Literal')
+})
+
+test('a failed save keeps the editor and content; retry closes it only after success', async ({
+  page,
+  browserName,
+}) => {
+  await page.goto('/?tab=texts')
+  await page.getByRole('button', { name: '新建文本', exact: true }).first().click()
+  const title = '重试保存-' + browserName
+  await page.getByLabel('文本标题').fill(title)
+  await page.getByLabel('文本正文').fill('## 保留原文')
+  await expect(page.locator('.rich-editor h2')).toHaveCount(0)
+  await page.route(
+    '**/api/notes',
+    (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: '暂时无法保存' }),
+      }),
+    { times: 1 },
+  )
+  await page.getByRole('button', { name: '保存文本' }).click()
+  await expect(page.getByRole('alert')).toHaveText('暂时无法保存')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page.getByLabel('文本正文')).toHaveText('## 保留原文')
+  await page.getByRole('button', { name: '保存文本' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('status')).toHaveText('已保存')
+  await expect(page.locator('.note-card').filter({ hasText: title })).toHaveCount(1)
 })
 
 test('real browser clipboard write/read roundtrip', async ({ page, context, browserName }) => {
@@ -193,4 +308,7 @@ test('responsive navigation, no overflow, passwords keep case, logout', async ({
   expect(await page.getByLabel('访问密码', { exact: true }).getAttribute('autocapitalize')).toBe(
     'off',
   )
+  await page.getByLabel('访问密码', { exact: true }).fill(PASSWORD)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.locator('.app-shell')).toBeVisible()
 })

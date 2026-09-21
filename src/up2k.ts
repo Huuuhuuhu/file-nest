@@ -4,7 +4,7 @@
  * and missing-hash protocol. Vue task state, bounded queue, abort/retry are new.
  * See licenses/COPYPARTY-MIT.txt and THIRD_PARTY_NOTICES.md.
  */
-import { reactive, markRaw } from 'vue'
+import { reactive, markRaw, ref } from 'vue'
 import { api, post, ApiError, encodePath } from './api'
 
 export function chunkSize(filesize: number): number {
@@ -41,8 +41,10 @@ export interface UploadTask {
   speed: number
   file?: File
 }
+// Retain the existing key so older unfinished tasks also survive this update.
 const STORAGE = 'file-nest:pending-uploads'
 export const uploads = reactive<UploadTask[]>([])
+export const historyError = ref('')
 const controllers = new Map<string, AbortController>()
 let started = false
 let active = 0
@@ -52,25 +54,41 @@ export function restoreUploads() {
   started = true
   try {
     const values = JSON.parse(localStorage.getItem(STORAGE) || '[]') as UploadTask[]
-    for (const t of values.slice(0, 200))
+    if (!Array.isArray(values)) throw new Error('Invalid upload history')
+    for (const t of values)
       if (
+        t &&
+        typeof t.id === 'string' &&
+        typeof t.name === 'string' &&
         typeof t.originalName === 'string' &&
         typeof t.path === 'string' &&
-        Number.isFinite(t.size)
+        Number.isFinite(t.size) &&
+        t.size >= 0 &&
+        Number.isFinite(t.modified)
       )
-        uploads.push({ ...t, file: undefined, stage: 'reselect', speed: 0 })
+        uploads.push({
+          id: t.id,
+          name: t.name,
+          originalName: t.originalName,
+          path: t.path,
+          size: t.size,
+          modified: t.modified,
+          stage: t.stage === 'done' ? 'done' : 'reselect',
+          loaded: t.stage === 'done' ? t.size : Number(t.loaded) || 0,
+          hashed: Number(t.hashed) || 0,
+          error: '',
+          speed: 0,
+        })
   } catch {
-    localStorage.removeItem(STORAGE)
+    historyError.value = '无法读取本浏览器的传输记录。'
   }
 }
 function persist() {
   try {
-    localStorage.setItem(
-      STORAGE,
-      JSON.stringify(uploads.filter((t) => t.stage !== 'done').map(({ file: _, ...t }) => t)),
-    )
+    localStorage.setItem(STORAGE, JSON.stringify(uploads.map(({ file: _, ...t }) => t)))
+    historyError.value = ''
   } catch {
-    /* Local storage may be disabled; transfer still works. */
+    historyError.value = '浏览器未能保存传输记录，刷新后可能丢失。文件上传不受影响。'
   }
 }
 export function addUploads(files: File[], path: string) {

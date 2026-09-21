@@ -280,8 +280,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
         owner(request)
         if request.method == "GET":
             q = request.query_params.get("q", "")[:200]
-            rows = store.all("SELECT id,title,kind,substr(text,1,200) AS excerpt,revision,created,updated FROM notes WHERE instr(lower(title || char(10) || text),lower(?))>0 ORDER BY updated DESC", (q,))
-            return JSONResponse({"items": rows})
+            # Bound each preview; the full document is fetched only when opened.
+            rows = store.all("SELECT id,title,kind,substr(text,1,200) AS excerpt,substr(html,1,6000) AS html,revision,created,updated FROM notes WHERE instr(lower(title || char(10) || text),lower(?))>0 ORDER BY updated DESC", (q,))
+            items = []
+            for row in rows:
+                item = present_note(row)
+                item["previewHtml"] = item.pop("html")
+                items.append(item)
+            return JSONResponse({"items": items})
         return await save_note(request)
 
     async def save_note(request, note_id=None):

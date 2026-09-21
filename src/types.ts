@@ -14,7 +14,11 @@ export interface Note {
   revision: number
   created: number
   updated: number
-  excerpt?: string
+}
+export interface NoteSummary
+  extends Pick<Note, 'id' | 'title' | 'kind' | 'revision' | 'created' | 'updated'> {
+  excerpt: string
+  previewHtml: string
 }
 export interface Share {
   id: string

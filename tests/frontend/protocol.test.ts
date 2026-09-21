@@ -79,6 +79,15 @@ describe('clipboard formats', () => {
     await copyText({ kind: 'plain', text: '## Aa\n\t  ', html: '' })
     expect(writeText).toHaveBeenCalledWith('## Aa\n\t  ')
   })
+  it('card previews preserve formatting without nesting active links in a button', () => {
+    const html =
+      '<h2>Title</h2><p><strong>Bold</strong> <a href="https://example.com/">link</a></p>'
+    const preview = cleanHTML(html, true)
+    expect(preview).toContain('<h2>Title</h2>')
+    expect(preview).toContain('<strong>Bold</strong>')
+    expect(preview).not.toContain('href=')
+    expect(cleanHTML(html)).toContain('href="https://example.com/"')
+  })
   it('retains clipboard image files alongside a plain-text companion', async () => {
     const png = Uint8Array.from(
       atob(

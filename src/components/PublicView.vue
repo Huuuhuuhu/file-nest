@@ -11,7 +11,6 @@ import {
   LoaderCircle,
   Link,
   AlertCircle,
-  FileText,
 } from '@lucide/vue'
 import { api, post, encodePath, formatDate, download } from '../api'
 import { copyText, cleanHTML } from '../clipboard'
@@ -125,9 +124,7 @@ onMounted(load)
           <p v-if="error" class="notice error" role="alert">{{ error }}</p>
           <article v-if="note" class="public-note">
             <div class="note-view-toolbar">
-              <span class="type-pill"
-                ><FileText :size="15" />{{ note.kind === 'rich' ? '格式文本' : '纯文本' }}</span
-              ><button class="button" @click="copy">
+              <button class="button" @click="copy">
                 <Check v-if="copied" :size="17" /><Copy v-else :size="17" />{{
                   copied ? '已复制' : '复制内容'
                 }}

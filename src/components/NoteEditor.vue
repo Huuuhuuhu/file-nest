@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, onBeforeUnmount, nextTick } from 'vue'
-import { EditorContent, useEditor } from '@tiptap/vue-3'
+import { ref, onBeforeUnmount } from 'vue'
+import { EditorContent, useEditor, type JSONContent } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import { TableKit } from '@tiptap/extension-table'
@@ -19,8 +19,6 @@ import {
   Redo2,
   Save,
   LoaderCircle,
-  Type,
-  Pilcrow,
 } from '@lucide/vue'
 import Modal from './Modal.vue'
 import type { Note, NoteDraft } from '../types'
@@ -41,8 +39,16 @@ const busy = ref(false),
   warning = ref(''),
   changed = ref(false),
   confirmDiscard = ref(false)
-const plainInput = ref<HTMLTextAreaElement>()
-let settingContent = false
+// Text nodes bypass HTML parsing. Markdown, indentation and literal tags remain text.
+function literalContent(text: string): JSONContent {
+  return {
+    type: 'doc',
+    content: text.split(/\r\n|\r|\n/).map((line) => ({
+      type: 'paragraph',
+      content: line ? [{ type: 'text', text: line }] : [],
+    })),
+  }
+}
 const editor = useEditor({
   extensions: [
     StarterKit.configure({ link: { openOnClick: false } }),
@@ -52,7 +58,9 @@ const editor = useEditor({
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
     Highlight.configure({ multicolor: true }),
   ],
-  content: draft.value.html,
+  content:
+    draft.value.kind === 'rich' ? cleanHTML(draft.value.html) : literalContent(draft.value.text),
+  parseOptions: { preserveWhitespace: 'full' },
   enableInputRules: false,
   enablePasteRules: false,
   editorProps: {
@@ -61,6 +69,8 @@ const editor = useEditor({
       role: 'textbox',
       'aria-label': '文本正文',
       'aria-multiline': 'true',
+      spellcheck: 'false',
+      autocapitalize: 'off',
     },
     handlePaste: (_view, event) => {
       void paste(event)
@@ -68,72 +78,76 @@ const editor = useEditor({
     },
   },
   onUpdate: ({ editor }) => {
-    if (!settingContent) {
-      draft.value.html = editor.getHTML()
-      draft.value.text = editor.getText({ blockSeparator: '\n' })
-      changed.value = true
-    }
+    let formatted = false
+    editor.state.doc.descendants((node) => {
+      if (
+        !['paragraph', 'text', 'hardBreak'].includes(node.type.name) ||
+        node.marks.length ||
+        node.attrs.textAlign
+      )
+        formatted = true
+    })
+    // Storage MIME follows the content, never a separate editor mode.
+    draft.value.kind = formatted ? 'rich' : 'plain'
+    draft.value.html = formatted ? editor.getHTML() : ''
+    draft.value.text = editor.getText({ blockSeparator: '\n' })
+    changed.value = true
   },
 })
-function esc(text: string) {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
 async function paste(event: ClipboardEvent) {
-  if (!event.clipboardData || preparing.value) return
-  const value = clipboardDraft(event.clipboardData)
-  if (draft.value.kind === 'plain' && value.kind === 'plain') return // Native textarea paste preserves characters exactly.
   event.preventDefault()
+  const current = editor.value
+  if (!event.clipboardData || !current || busy.value || preparing.value) return
+  const value = clipboardDraft(event.clipboardData)
+  if (!value.text && !value.html && !value.images.length) return
+  const { from, to } = current.state.selection
+  const replaceAll = current.isEmpty || (from <= 1 && to >= current.state.doc.content.size - 1)
   error.value = ''
   preparing.value = true
+  current.setEditable(false, false)
   try {
-    const converted = await persistImages(
-      value.html || (value.text ? '<p>' + esc(value.text).replace(/\n/g, '<br>') + '</p>' : ''),
-      value.images,
-    )
+    let html = value.html
+    if (!html && value.images.length && value.text) {
+      const paragraph = document.createElement('p')
+      paragraph.textContent = value.text
+      html = paragraph.outerHTML
+    }
+    const converted = await persistImages(html, value.images)
     warning.value = converted.missing
       ? `有 ${converted.missing} 张图片未能取得，已在正文标出。请检查后再保存。`
       : ''
-    if (draft.value.kind === 'plain') {
-      const input = plainInput.value
-      const start = input?.selectionStart ?? draft.value.text.length,
-        end = input?.selectionEnd ?? start
-      const before = draft.value.text.slice(0, start),
-        after = draft.value.text.slice(end)
-      draft.value.html =
-        (before ? '<p>' + esc(before).replace(/\n/g, '<br>') + '</p>' : '') +
-        converted.html +
-        (after ? '<p>' + esc(after).replace(/\n/g, '<br>') + '</p>' : '')
-      draft.value.text = before + value.text + after
-      draft.value.kind = 'rich'
-      settingContent = true
-      editor.value?.commands.setContent(draft.value.html, { emitUpdate: false })
-      settingContent = false
-      await nextTick()
-      editor.value?.commands.focus('end')
+    const content = converted.html || literalContent(value.text)
+    if (replaceAll) {
+      current.commands.setContent(content, {
+        emitUpdate: false,
+        parseOptions: { preserveWhitespace: 'full' },
+      })
+      // Preserve the original clipboard pair until the body actually changes.
+      // Title-only edits must not normalize its whitespace or supported styles.
+      draft.value.kind = converted.html ? 'rich' : 'plain'
+      draft.value.html = converted.html
+      draft.value.text = value.text || current.getText({ blockSeparator: '\n' })
     } else {
-      editor.value
-        ?.chain()
-        .focus()
-        .insertContent(converted.html || esc(value.text))
-        .run()
+      current.commands.insertContentAt(
+        { from, to },
+        typeof content === 'string' ? content : content.content!,
+        { parseOptions: { preserveWhitespace: 'full' } },
+      )
     }
+    current.commands.focus(replaceAll ? 'end' : undefined)
     changed.value = true
   } catch (err: any) {
     error.value = err.message
   } finally {
+    current.setEditable(true, false)
     preparing.value = false
   }
-}
-function startRich() {
-  draft.value.html = '<p>' + esc(draft.value.text).replace(/\n/g, '<br>') + '</p>'
-  draft.value.kind = 'rich'
-  editor.value?.commands.setContent(draft.value.html, { emitUpdate: false })
-  changed.value = true
 }
 async function save() {
   if (busy.value || preparing.value) return
   error.value = ''
   busy.value = true
+  editor.value?.setEditable(false, false)
   try {
     const saved = await api<Note>(props.note ? '/api/notes/' + props.note.id : '/api/notes', {
       method: props.note ? 'PUT' : 'POST',
@@ -144,6 +158,7 @@ async function save() {
   } catch (err: any) {
     error.value = err.message
   } finally {
+    editor.value?.setEditable(true, false)
     busy.value = false
   }
 }
@@ -169,25 +184,17 @@ onBeforeUnmount(() => {
       <input
         v-model="draft.title"
         class="note-title"
-        placeholder="给这段内容起个名字…"
+        placeholder="标题（可选）"
         aria-label="文本标题"
         maxlength="200"
         @input="changed = true"
       />
-      <div class="editor-caption">
-        <span class="type-pill"
-          ><Pilcrow v-if="draft.kind === 'rich'" :size="14" /><Type v-else :size="14" />{{
-            draft.kind === 'rich' ? '格式文本' : '纯文本 · Markdown 原文也会原样保留'
-          }}</span
-        ><button v-if="draft.kind === 'plain'" class="text-button" type="button" @click="startRich">
-          使用格式编辑
-        </button>
-      </div>
       <div
-        v-if="draft.kind === 'rich' && editor"
+        v-if="editor"
         class="editor-toolbar"
         role="toolbar"
         aria-label="文字格式"
+        :inert="busy || preparing"
       >
         <button
           type="button"
@@ -239,19 +246,7 @@ onBeforeUnmount(() => {
           <Redo2 :size="17" />
         </button>
       </div>
-      <textarea
-        v-if="draft.kind === 'plain'"
-        ref="plainInput"
-        v-model="draft.text"
-        class="plain-editor"
-        placeholder="输入或粘贴文本"
-        aria-label="文本正文"
-        spellcheck="false"
-        autocapitalize="off"
-        @paste="paste"
-        @input="changed = true"
-      />
-      <EditorContent v-else :editor="editor" />
+      <EditorContent :editor="editor" />
       <p v-if="preparing" class="editor-status">
         <LoaderCircle class="spin" :size="16" />正在保存粘贴的图片…
       </p>

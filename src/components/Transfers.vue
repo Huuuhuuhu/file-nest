@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import { UploadCloud, Pause, Play, X, Check, RefreshCw, FolderOpen } from '@lucide/vue'
+import { UploadCloud, Pause, Play, X, RefreshCw, FolderOpen } from '@lucide/vue'
 import FileIcon from './FileIcon.vue'
-import { uploads, pauseUpload, resumeUpload, cancelUpload, clearCompleted } from '../up2k'
+import {
+  uploads,
+  historyError,
+  pauseUpload,
+  resumeUpload,
+  cancelUpload,
+  clearCompleted,
+} from '../up2k'
 import { getHumanReadableFilesize as size } from '../vendor/quantum/filesizes.js'
 const emit = defineEmits<{ choose: []; open: [path: string] }>()
 const labels: Record<string, string> = {
@@ -21,6 +28,7 @@ const labels: Record<string, string> = {
     </div>
     <button class="button secondary" @click="clearCompleted">清除已完成</button>
   </div>
+  <p v-if="historyError" class="notice warning" role="status">{{ historyError }}</p>
   <div v-if="!uploads.length" class="empty-state">
     <span class="empty-icon"><UploadCloud :size="34" /></span>
     <h2>暂无传输任务</h2>

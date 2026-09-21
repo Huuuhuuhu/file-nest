@@ -44,7 +44,7 @@ const ALLOWED_TAGS = [
   'sub',
   'sup',
 ]
-export function cleanHTML(html: string) {
+export function cleanHTML(html: string, preview = false) {
   const safe = DOMPurify.sanitize(html, {
     ALLOWED_TAGS,
     ALLOWED_ATTR: [
@@ -60,6 +60,8 @@ export function cleanHTML(html: string) {
       'start',
     ],
     FORBID_TAGS: ['style', 'script'],
+    // A card opens the note; links inside it must not be interactive descendants.
+    FORBID_ATTR: preview ? ['href'] : [],
     ALLOW_DATA_ATTR: false,
   })
   const document = new DOMParser().parseFromString(safe, 'text/html')
@@ -85,6 +87,12 @@ export function cleanHTML(html: string) {
       )
         keep.push(`${key}:${node.style.getPropertyValue(key)}`)
     node.setAttribute('style', keep.join(';'))
+  }
+  if (preview) {
+    for (const img of document.querySelectorAll('img')) {
+      img.loading = 'lazy'
+      img.decoding = 'async'
+    }
   }
   return document.body.innerHTML
 }

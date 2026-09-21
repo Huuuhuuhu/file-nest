@@ -37,7 +37,7 @@ import {
   AlignLeft,
 } from '@lucide/vue'
 import { api, post, fileURL, formatDate, download } from './api'
-import type { FileEntry, Note, Share } from './types'
+import type { FileEntry, Note, NoteSummary, Share } from './types'
 import { addUploads, restoreUploads, uploads, stopAll } from './up2k'
 import { copyText, cleanHTML } from './clipboard'
 import { getHumanReadableFilesize as size } from './vendor/quantum/filesizes.js'
@@ -76,7 +76,7 @@ const tab = ref<Tab>('files'),
   sort = ref('name'),
   ascending = ref(true)
 const files = ref<FileEntry[]>([]),
-  notes = ref<Note[]>([]),
+  notes = ref<NoteSummary[]>([]),
   shares = ref<Share[]>([]),
   selected = ref<Set<string>>(new Set())
 const fileInput = ref<HTMLInputElement>(),
@@ -284,7 +284,7 @@ function newText() {
   editNote.value = null
   editorOpen.value = true
 }
-async function openNote(note: Note) {
+async function openNote(note: Pick<Note, 'id'>) {
   try {
     viewNote.value = await api('/api/notes/' + note.id)
   } catch (err: any) {
@@ -295,7 +295,7 @@ async function copyNote(note: Note) {
   try {
     await copyText(note)
     copiedNote.value = note.id
-    notify(note.kind === 'rich' ? '已复制格式文本' : '已复制原文')
+    notify('已复制')
     setTimeout(() => (copiedNote.value = ''), 2000)
   } catch (err: any) {
     notify(err.message)
@@ -306,10 +306,11 @@ function beginEdit() {
   viewNote.value = null
   editorOpen.value = true
 }
-function noteSaved(note: Note) {
+function noteSaved() {
   editorOpen.value = false
-  viewNote.value = note
-  notify('文本已保存')
+  viewNote.value = null
+  editNote.value = null
+  notify('已保存')
   if (tab.value !== 'texts') navigate('texts')
   else void load()
 }
@@ -830,11 +831,15 @@ onBeforeUnmount(() => {
           <div class="notes-grid">
             <article v-for="note in notes" :key="note.id" class="note-card">
               <button class="note-card-main" @click="openNote(note)">
-                <span class="note-card-type"
-                  ><FileText :size="17" />{{ note.kind === 'rich' ? '格式文本' : '纯文本' }}</span
-                >
-                <h2>{{ note.title }}</h2>
-                <p>{{ note.excerpt || '打开查看内容' }}</p>
+                <h2 class="note-card-title">{{ note.title }}</h2>
+                <div
+                  v-if="note.previewHtml"
+                  class="note-preview rich-body"
+                  v-html="cleanHTML(note.previewHtml, true)"
+                />
+                <div v-else class="note-preview literal-preview">
+                  {{ note.excerpt || '暂无内容' }}
+                </div>
               </button>
               <footer>
                 <span>{{ formatDate(note.updated) }}</span
@@ -939,7 +944,6 @@ onBeforeUnmount(() => {
     <NoteEditor v-if="editorOpen" :note="editNote" @close="editorOpen = false" @saved="noteSaved" />
     <Modal v-if="viewNote" :title="viewNote.title" wide @close="viewNote = null"
       ><div class="note-view-toolbar">
-        <span class="type-pill">{{ viewNote.kind === 'rich' ? '格式文本' : '纯文本 · 原文' }}</span>
         <div class="button-row">
           <button
             class="icon-button"
