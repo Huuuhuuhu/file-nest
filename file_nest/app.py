@@ -166,6 +166,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         src, dst = safe_path(data.get("from", "")), safe_path(data.get("to", ""))
         if not src or not dst:
             raise HTTPException(400, "不能移动根目录")
+        if src == dst or dst.startswith(src + "/"):
+            raise HTTPException(400, "不能移动或复制到自身或自己的子文件夹")
         op = "copy" if data.get("copy") else "move"
         checked(await engine.request("POST", engine_path(src) + "?" + op + "=" + quote("/files/" + dst, safe=""), session["engine_token"]))
         return JSONResponse({"ok": True})
@@ -281,7 +283,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if request.method == "GET":
             q = request.query_params.get("q", "")[:200]
             # Bound each preview; the full document is fetched only when opened.
-            rows = store.all("SELECT id,title,kind,substr(text,1,200) AS excerpt,substr(html,1,6000) AS html,revision,created,updated FROM notes WHERE instr(lower(title || char(10) || text),lower(?))>0 ORDER BY updated DESC", (q,))
+            rows = store.all("SELECT id,kind,substr(text,1,200) AS excerpt,substr(html,1,6000) AS html,revision,created,updated FROM notes WHERE instr(lower(text),lower(?))>0 ORDER BY updated DESC", (q,))
             items = []
             for row in rows:
                 item = present_note(row)
@@ -297,19 +299,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if previous and data.get("revision") != previous["revision"]:
             raise HTTPException(409, "这条文本已在其他页面更新，请重新打开后再修改")
         note_id = note_id or secrets.token_hex(16)
-        title = data.get("title", "")
-        if not isinstance(title, str):
-            raise HTTPException(400, "标题格式无效")
-        title = title.strip()
         kind, text, html = data.get("kind"), data.get("text", ""), data.get("html", "")
         if not isinstance(text, str) or not isinstance(html, str) or kind not in ("plain", "rich"):
             raise HTTPException(400, "文本格式无效")
         if len(text.encode("utf-8")) > 2 * 1024 * 1024:
             raise HTTPException(413, "文本正文不能超过 2 MB")
-        if not title:
-            title = next((line.strip()[:60] for line in text.splitlines() if line.strip()), "未命名文本")
-        if len(title) > 200:
-            raise HTTPException(400, "标题不能超过 200 个字符")
         assets = settings.data / "assets" / note_id
         if kind == "rich":
             html = sanitize_html(html, assets)
@@ -317,11 +311,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
             html = ""
         now = time.time()
         if previous:
-            row = store.db.execute("UPDATE notes SET title=?,kind=?,text=?,html=?,updated=?,revision=revision+1 WHERE id=? AND revision=?", (title, kind, text, html, now, note_id, previous["revision"]))
+            row = store.db.execute("UPDATE notes SET kind=?,text=?,html=?,updated=?,revision=revision+1 WHERE id=? AND revision=?", (kind, text, html, now, note_id, previous["revision"]))
             if not row.rowcount:
                 raise HTTPException(409, "文本已更新，请重新打开")
         else:
-            store.db.execute("INSERT INTO notes (id,title,kind,text,html,created,updated) VALUES (?,?,?,?,?,?,?)", (note_id, title, kind, text, html, now, now))
+            store.db.execute("INSERT INTO notes (id,title,kind,text,html,created,updated) VALUES (?,?,?,?,?,?,?)", (note_id, "", kind, text, html, now, now))
         if assets.exists():
             for file in assets.iterdir():
                 if ASSET.fullmatch(file.name) and "asset:" + file.name not in html:
@@ -366,12 +360,17 @@ def create_app(settings: Settings | None = None) -> Starlette:
             raise HTTPException(401, "请输入分享密码")
 
     def public_share(share):
-        return {k: share[k] for k in ("id", "kind", "title", "created", "expires")} | {"protected": bool(share["password"]), "paths": json.loads(share["paths"])}
+        result = {k: share[k] for k in ("id", "kind", "title", "created", "expires")} | {"protected": bool(share["password"]), "paths": json.loads(share["paths"])}
+        if share["kind"] == "note":
+            result["title"] = "文本分享"
+        return result
 
     async def shares(request):
         session = owner(request)
         if request.method == "GET":
-            return JSONResponse({"items": [public_share(s) for s in store.all("SELECT * FROM shares ORDER BY created DESC")]})
+            # Excerpts belong only to the authenticated owner's list, never locked public metadata.
+            rows = store.all("SELECT shares.*, substr(notes.text,1,200) AS excerpt FROM shares LEFT JOIN notes ON shares.note_id=notes.id ORDER BY shares.created DESC")
+            return JSONResponse({"items": [public_share(s) | {"excerpt": s["excerpt"] or ""} for s in rows]})
         data = await body(request, 128 * 1024)
         kind = data.get("kind")
         key = secrets.token_urlsafe(18)
@@ -386,7 +385,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         now, paths, note_id = time.time(), [], None
         if kind == "note":
             note_id = data.get("noteId")
-            title = note_by_id(note_id)["title"]
+            note_by_id(note_id)
+            title = "文本分享"
         elif kind == "files":
             paths = data.get("paths", [])
             if not isinstance(paths, list) or not 1 <= len(paths) <= 1000:

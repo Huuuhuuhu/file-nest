@@ -97,6 +97,7 @@ def sanitize_html(value: str, assets: Path) -> str:
 
 def present_note(note: dict, public_id: str | None = None) -> dict:
     result = dict(note)
+    result.pop("title", None)  # Legacy databases retain the unused column without discarding data.
     base = f"/api/public/{public_id}/assets/" if public_id else f"/api/notes/{note['id']}/assets/"
     result["html"] = re.sub(r'\bsrc="asset:([a-f0-9]+\.(?:png|jpg|gif|webp))"', lambda m: 'src="' + base + m[1] + '"', result["html"])
     return result

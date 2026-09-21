@@ -7,7 +7,6 @@ export interface FileEntry {
 }
 export interface Note {
   id: string
-  title: string
   kind: 'plain' | 'rich'
   text: string
   html: string
@@ -16,7 +15,7 @@ export interface Note {
   updated: number
 }
 export interface NoteSummary
-  extends Pick<Note, 'id' | 'title' | 'kind' | 'revision' | 'created' | 'updated'> {
+  extends Pick<Note, 'id' | 'kind' | 'revision' | 'created' | 'updated'> {
   excerpt: string
   previewHtml: string
 }
@@ -28,9 +27,9 @@ export interface Share {
   created: number
   expires: number
   protected: boolean
+  excerpt?: string
 }
 export interface NoteDraft {
-  title: string
   kind: 'plain' | 'rich'
   text: string
   html: string

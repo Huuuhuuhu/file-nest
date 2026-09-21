@@ -63,8 +63,8 @@ async function copy(value: string, name: string) {
 }
 </script>
 <template>
-  <Modal title="分享内容" :busy="busy" @close="emit('close')">
-    <div class="share-summary">
+  <Modal :title="kind === 'note' ? '分享文本' : '分享文件'" :busy="busy" @close="emit('close')">
+    <div v-if="kind === 'files'" class="share-summary">
       <span class="feature-icon"><Link :size="24" /></span>
       <div>
         <h3>{{ title }}</h3>

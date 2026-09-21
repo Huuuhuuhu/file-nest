@@ -26,14 +26,18 @@ const labels: Record<string, string> = {
     <div>
       <h1>传输</h1>
     </div>
-    <button class="button secondary" @click="clearCompleted">清除已完成</button>
+    <button
+      v-if="uploads.some((t) => t.stage === 'done')"
+      class="button secondary"
+      @click="clearCompleted"
+    >
+      清除已完成
+    </button>
   </div>
   <p v-if="historyError" class="notice warning" role="status">{{ historyError }}</p>
-  <div v-if="!uploads.length" class="empty-state">
+  <div v-if="!uploads.length" class="empty-state quiet">
     <span class="empty-icon"><UploadCloud :size="34" /></span>
     <h2>暂无传输任务</h2>
-    <p>上传进度会显示在这里。</p>
-    <button class="button" @click="emit('choose')"><UploadCloud :size="18" />上传文件</button>
   </div>
   <div v-else class="transfer-list">
     <article v-for="task in uploads" :key="task.id" class="transfer-item">

@@ -27,7 +27,6 @@ import { clipboardDraft, persistImages, cleanHTML } from '../clipboard'
 const props = defineProps<{ note?: Note | null }>()
 const emit = defineEmits<{ close: []; saved: [note: Note] }>()
 const draft = ref<NoteDraft>({
-  title: props.note?.title || '',
   kind: props.note?.kind || 'plain',
   text: props.note?.text || '',
   html: props.note?.html || '',
@@ -123,7 +122,7 @@ async function paste(event: ClipboardEvent) {
         parseOptions: { preserveWhitespace: 'full' },
       })
       // Preserve the original clipboard pair until the body actually changes.
-      // Title-only edits must not normalize its whitespace or supported styles.
+      // Opening and saving without body edits must not normalize the original.
       draft.value.kind = converted.html ? 'rich' : 'plain'
       draft.value.html = converted.html
       draft.value.text = value.text || current.getText({ blockSeparator: '\n' })
@@ -181,14 +180,6 @@ onBeforeUnmount(() => {
 <template>
   <Modal :title="note ? '编辑文本' : '新建文本'" wide :busy="busy || preparing" @close="close">
     <form class="note-form" @submit.prevent="save">
-      <input
-        v-model="draft.title"
-        class="note-title"
-        placeholder="标题（可选）"
-        aria-label="文本标题"
-        maxlength="200"
-        @input="changed = true"
-      />
       <div
         v-if="editor"
         class="editor-toolbar"

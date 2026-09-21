@@ -137,17 +137,49 @@ def test_selected_archive_keeps_only_selected_files(client):
 
 def test_plain_text_exact_roundtrip_and_revision(client):
     source = "## Aa:Title\r\n\n\t- Item  \n```py\nx = '<script>'\n```\n\n"
-    r = client.post("/api/notes", json={"title": "Markdown 原文", "kind": "plain", "text": source, "html": ""})
+    r = client.post("/api/notes", json={"kind": "plain", "text": source, "html": ""})
     assert r.status_code == 201, r.text
     note = r.json()
+    assert 'title' not in note
+    assert client.app.state.store.one('SELECT title FROM notes WHERE id=?', (note['id'],))['title'] == ''
     assert note["text"] == source and note["html"] == ""
     assert client.get("/api/notes/" + note["id"]).json()["text"] == source
     note["text"] += "new"
     assert client.put("/api/notes/" + note["id"], json=note).status_code == 200
     assert client.put("/api/notes/" + note["id"], json=note).status_code == 409
-    assert any(n["id"] == note["id"] for n in client.get("/api/notes?q=Markdown").json()["items"])
+    assert any(n["id"] == note["id"] for n in client.get("/api/notes?q=Aa:Title").json()["items"])
     preview = next(n for n in client.get('/api/notes').json()['items'] if n['id'] == note['id'])
     assert preview['previewHtml'] == '' and preview['excerpt'] == note['text'][:200]
+
+
+def test_legacy_titles_are_not_displayed_searched_or_exposed_in_note_shares(client):
+    response = client.post('/api/notes', json={'kind': 'plain', 'text': '保留完整正文', 'html': ''})
+    note = response.json()
+    client.app.state.store.db.execute('UPDATE notes SET title=? WHERE id=?', ('旧标题独有关键词', note['id']))
+    assert 'title' not in client.get('/api/notes/' + note['id']).json()
+    assert client.get('/api/notes?q=旧标题独有关键词').json()['items'] == []
+    assert client.put('/api/notes/' + note['id'], json=note).json()['text'] == '保留完整正文'
+    share = client.post('/api/shares', json={'kind': 'note', 'noteId': note['id'], 'password': 'Title-Test-Aa'}).json()
+    assert share['title'] == '文本分享'
+    owner_share = next(s for s in client.get('/api/shares').json()['items'] if s['id'] == share['id'])
+    assert owner_share['excerpt'] == '保留完整正文'
+    locked = client.get('/api/public/' + share['id']).json()
+    assert locked['locked'] and 'excerpt' not in locked['share'] and 'note' not in locked
+    assert '旧标题独有关键词' not in json.dumps(locked, ensure_ascii=False)
+
+
+def test_file_moves_keep_existing_targets_and_reject_recursive_destinations(client):
+    assert client.post('/api/files/mkdir', json={'name': '移动目标'}).status_code == 200
+    assert client.post('/api/files/mkdir', json={'path': '移动目标', 'name': '子目录'}).status_code == 200
+    upload(client, '禁止覆盖.txt', b'source')
+    upload(client, '禁止覆盖.txt', b'existing', '移动目标/')
+    result = client.post('/api/files/move', json={'from': '禁止覆盖.txt', 'to': '移动目标/禁止覆盖.txt'})
+    assert result.status_code >= 400
+    assert client.get('/engine/files/禁止覆盖.txt?dl').content == b'source'
+    assert client.get('/engine/files/移动目标/禁止覆盖.txt?dl').content == b'existing'
+    for copy in (False, True):
+        assert client.post('/api/files/move', json={'from': '移动目标', 'to': '移动目标/子目录/移动目标', 'copy': copy}).status_code == 400
+    assert client.get('/api/files?path=移动目标').status_code == 200
 
 
 def test_rich_text_sanitization_images_and_share(client):
@@ -237,7 +269,7 @@ def test_logout_revokes_session(client):
 
 def test_malformed_input_fails_cleanly(client):
     assert client.post('/api/login', json={"password": PASSWORD}).status_code == 200
-    assert client.post('/api/notes', json={"title": [], "kind": "plain", "text": "x"}).status_code == 400
+    assert client.post('/api/notes', json={"kind": "plain", "text": []}).status_code == 400
     assert client.post('/api/shares', json={"kind": "note", "noteId": {}}).status_code == 404
     assert client.post('/api/notes', json={"kind": "rich", "text": "x", "html": '<img src="http://127.0.0.1:80/private">'}).status_code == 400
     r = client.post('/api/notes', json={"kind": "rich", "text": "x", "html": '<a href="data:text/html;base64,PHNjcmlwdD4=">x</a>'})

@@ -98,9 +98,8 @@ test('literal Markdown and rich HTML survive save/reopen; images stay private', 
   await page.getByRole('button', { name: '新建文本', exact: true }).first().click()
   await expect(page.getByRole('toolbar', { name: '文字格式' })).toBeVisible()
   await expect(page.getByRole('button', { name: '使用格式编辑' })).toHaveCount(0)
-  const title = 'Markdown-' + browserName + '-' + Date.now()
-  const source = '## Aa:Title\r\n\n\t- 原文  \n```ts\nconst X = 1\n```\n<literal>'
-  await page.getByLabel('文本标题').fill(title)
+  const source = `## Aa:Title-${browserName}\r\n\n\t- 原文  \n\`\`\`ts\nconst X = 1\n\`\`\`\n<literal>`
+  await expect(page.getByLabel('文本标题')).toHaveCount(0)
   await page.getByLabel('文本正文').evaluate((el, source) => {
     const data = new DataTransfer()
     data.setData('text/plain', source)
@@ -113,16 +112,21 @@ test('literal Markdown and rich HTML survive save/reopen; images stay private', 
   }, source)
   await expect(page.locator('.rich-editor')).toContainText('## Aa:Title')
   await expect(page.locator('.rich-editor h2')).toHaveCount(0)
+  const plainSaved = page.waitForResponse(
+    (r) => r.url().endsWith('/api/notes') && r.request().method() === 'POST' && r.status() === 201,
+  )
   await page.getByRole('button', { name: '保存文本' }).click()
+  const plainNote = await (await plainSaved).json()
+  expect(plainNote).not.toHaveProperty('title')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('status')).toHaveText('已保存')
-  const plainCard = page.locator('.note-card').filter({ hasText: title })
+  const plainCard = page.locator(`[data-note-id="${plainNote.id}"]`)
+  await expect(page.locator('.note-card-title')).toHaveCount(0)
   await expect(plainCard.locator('.literal-preview')).toHaveJSProperty('textContent', source)
   await plainCard.locator('.note-card-main').click()
   await expect(page.locator('.plain-body')).toHaveJSProperty('textContent', source)
   await page.getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('button', { name: '新建文本', exact: true }).first().click()
-  await page.getByLabel('文本标题').fill('富文本-' + browserName)
   await page.getByLabel('文本正文').evaluate((el) => {
     const data = new DataTransfer()
     data.setData('text/plain', '标题\n粗体 红字\n列一\t列二')
@@ -137,13 +141,14 @@ test('literal Markdown and rich HTML survive save/reopen; images stay private', 
   await expect(page.locator('.rich-editor')).toBeVisible()
   await expect(page.getByRole('button', { name: '保存文本' })).toBeEnabled()
   await page.screenshot({ path: `test-results/editor-${browserName}.png`, fullPage: true })
+  const richSaved = page.waitForResponse(
+    (r) => r.url().endsWith('/api/notes') && r.request().method() === 'POST' && r.status() === 201,
+  )
   await page.getByRole('button', { name: '保存文本' }).click()
+  const richNote = await (await richSaved).json()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('status')).toHaveText('已保存')
-  const richCard = page
-    .locator('.note-card')
-    .filter({ hasText: '富文本-' + browserName })
-    .first()
+  const richCard = page.locator(`[data-note-id="${richNote.id}"]`)
   await expect(richCard.locator('.note-preview h2')).toHaveText('标题')
   await expect(richCard.locator('.note-preview strong')).toHaveText('粗体')
   await expect(richCard.locator('.note-preview table')).toBeAttached()
@@ -186,7 +191,6 @@ test('existing source text uses the same editor and supports formatting without 
   const created = await page.request.post('/api/notes', {
     headers,
     data: {
-      title: '原有文本-' + browserName,
       kind: 'plain',
       text: source,
       html: '',
@@ -195,13 +199,13 @@ test('existing source text uses the same editor and supports formatting without 
   expect(created.status()).toBe(201)
   const note = await created.json()
   await page.goto('/?tab=texts')
-  const card = page.locator('.note-card').filter({ hasText: note.title })
+  const card = page.locator(`[data-note-id="${note.id}"]`)
   await card.locator('.note-card-main').click()
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   await expect(page.getByRole('toolbar', { name: '文字格式' })).toBeVisible()
   await expect(page.locator('.rich-editor h2')).toHaveCount(0)
   await expect(page.locator('.rich-editor')).toContainText('<not-html>')
-  await page.getByLabel('文本标题').fill(note.title + '-改名')
+  await expect(page.getByLabel('文本标题')).toHaveCount(0)
   await page.getByRole('button', { name: '保存文本' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   const renamed = await (await page.request.get('/api/notes/' + note.id)).json()
@@ -233,9 +237,8 @@ test('a failed save keeps the editor and content; retry closes it only after suc
 }) => {
   await page.goto('/?tab=texts')
   await page.getByRole('button', { name: '新建文本', exact: true }).first().click()
-  const title = '重试保存-' + browserName
-  await page.getByLabel('文本标题').fill(title)
-  await page.getByLabel('文本正文').fill('## 保留原文')
+  const source = '## 保留原文-' + browserName
+  await page.getByLabel('文本正文').fill(source)
   await expect(page.locator('.rich-editor h2')).toHaveCount(0)
   await page.route(
     '**/api/notes',
@@ -250,11 +253,11 @@ test('a failed save keeps the editor and content; retry closes it only after suc
   await page.getByRole('button', { name: '保存文本' }).click()
   await expect(page.getByRole('alert')).toHaveText('暂时无法保存')
   await expect(page.getByRole('dialog')).toBeVisible()
-  await expect(page.getByLabel('文本正文')).toHaveText('## 保留原文')
+  await expect(page.getByLabel('文本正文')).toHaveText(source)
   await page.getByRole('button', { name: '保存文本' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('status')).toHaveText('已保存')
-  await expect(page.locator('.note-card').filter({ hasText: title })).toHaveCount(1)
+  await expect(page.locator('.note-card').filter({ hasText: source })).toHaveCount(1)
 })
 
 test('real browser clipboard write/read roundtrip', async ({ page, context, browserName }) => {
@@ -263,14 +266,18 @@ test('real browser clipboard write/read roundtrip', async ({ page, context, brow
     'Windows WebKit lacks HTML clipboard support and clipboard-read permission automation.',
   )
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const seeded = await page.request.post('/api/notes', {
+    headers,
+    data: {
+      kind: 'rich',
+      text: '标题\n粗体 红字\n列一\t列二',
+      html: '<h2>标题</h2><p><strong>粗体</strong> 红字</p><table><tr><td>列一</td><td>列二</td></tr></table><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=">',
+    },
+  })
+  expect(seeded.status()).toBe(201)
+  const seededNote = await seeded.json()
   await page.goto('/?tab=texts')
-  await page
-    .locator('.note-card')
-    .filter({ hasText: '富文本-chromium' })
-    .first()
-    .getByRole('button')
-    .first()
-    .click()
+  await page.locator(`[data-note-id="${seededNote.id}"]`).getByRole('button').first().click()
   await page.getByRole('button', { name: '复制内容', exact: true }).click()
   await expect(page.getByRole('button', { name: '已复制', exact: true })).toBeVisible()
   const contents = await page.evaluate(async () => {
@@ -287,6 +294,191 @@ test('real browser clipboard write/read roundtrip', async ({ page, context, brow
   expect(contents.html).toContain('data:image/png;base64,')
   // Windows clipboard canonicalizes LF to CRLF; storage tests assert exact source bytes.
   expect(contents.text.replace(/\r\n/g, '\n')).toBe('标题\n粗体 红字\n列一\t列二')
+})
+
+test('empty pages use one compact status and the file actions stay on one line', async ({
+  page,
+  browserName,
+}) => {
+  await page.route(/\/api\/(files|notes|shares)(\?.*)?$/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ items: [] }),
+    }),
+  )
+  for (const tab of ['files', 'texts', 'shares', 'transfers']) {
+    await page.goto('/?tab=' + tab)
+    const empty = page.locator('main .empty-state.quiet')
+    await expect(empty).toBeVisible()
+    await expect(empty.getByRole('button')).toHaveCount(0)
+    await expect(empty.locator('p')).toHaveCount(0)
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    ).toBeTruthy()
+    if (tab === 'files') {
+      const upload = page
+        .locator('.heading-actions')
+        .getByRole('button', { name: '上传文件', exact: true })
+      const folder = page
+        .locator('.heading-actions')
+        .getByRole('button', { name: '新建文件夹', exact: true })
+      const first = (await upload.boundingBox())!,
+        second = (await folder.boundingBox())!
+      expect(Math.abs(first.y - second.y)).toBeLessThan(2)
+      expect(second.x).toBeGreaterThan(first.x)
+      await expect(
+        page.getByRole('main').getByRole('button', { name: '上传文件', exact: true }),
+      ).toHaveCount(1)
+    }
+    if (tab === 'texts')
+      await expect(page.getByRole('button', { name: '新建文本', exact: true })).toHaveCount(1)
+    await page.screenshot({ path: `test-results/empty-${tab}-${browserName}.png`, fullPage: true })
+  }
+})
+
+test('Ctrl+F and Cmd+F focus application search and cancel browser find only when usable', async ({
+  page,
+}) => {
+  await page.goto('/?tab=texts')
+  const search = page.getByRole('textbox', { name: '搜索', exact: true })
+  await page.keyboard.press('Control+f')
+  await expect(search).toBeFocused()
+  await search.fill('正文查找')
+  await page.keyboard.press('Meta+f')
+  await expect(search).toBeFocused()
+  expect(
+    await search.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd]),
+  ).toEqual([0, 4])
+  const dispatchFind = () =>
+    page.evaluate(
+      () =>
+        !window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'f',
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+    )
+  expect(await dispatchFind()).toBe(true)
+  await page.getByRole('button', { name: '新建文本', exact: true }).click()
+  expect(await dispatchFind()).toBe(false)
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.goto('/?tab=transfers')
+  expect(await dispatchFind()).toBe(false)
+})
+
+test('folder tiles open by their body; uploads target that folder and moves use a folder picker', async ({
+  page,
+  browserName,
+}) => {
+  test.setTimeout(90000)
+  const scope = `目录-${browserName}-${Date.now()}`
+  async function newFolder(name: string) {
+    await page
+      .locator('.heading-actions')
+      .getByRole('button', { name: '新建文件夹', exact: true })
+      .click()
+    await page.getByRole('textbox', { name: '名称', exact: true }).fill(name)
+    await page.getByRole('button', { name: '确定', exact: true }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(
+      page.getByRole('button', { name: '打开文件夹 ' + name, exact: true }),
+    ).toBeVisible()
+  }
+  await newFolder(scope)
+  await page.getByRole('button', { name: '网格视图' }).click()
+  // Click blank card space rather than its name; checkboxes/actions stay separate.
+  await page
+    .getByRole('button', { name: '打开文件夹 ' + scope, exact: true })
+    .click({ position: { x: 12, y: 75 } })
+  await expect(page.locator('.workspace > .file-toolbar .breadcrumbs button').last()).toHaveText(
+    scope,
+  )
+  await newFolder('来源')
+  await newFolder('目标')
+  const sourceRow = page.locator('.file-row.folder').filter({ hasText: '来源' })
+  await sourceRow.getByRole('checkbox').check()
+  await expect(page.locator('.file-toolbar .breadcrumbs button').last()).toHaveText(scope)
+  await page.locator('.selection-bar').getByRole('button', { name: '移动到', exact: true }).click()
+  await expect(page.getByRole('button', { name: '进入 来源', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByRole('button', { name: '取消选择', exact: true }).click()
+  await page
+    .getByRole('button', { name: '打开文件夹 来源', exact: true })
+    .click({ position: { x: 12, y: 75 } })
+  const a = Buffer.from('甲文件 ' + scope),
+    b = Buffer.from('乙文件 ' + scope)
+  await page.getByLabel('上传文件选择器').setInputFiles([
+    { name: '甲.txt', mimeType: 'text/plain', buffer: a },
+    { name: '乙.txt', mimeType: 'text/plain', buffer: b },
+  ])
+  await expect(page.locator('.transfer-state.done')).toHaveCount(2)
+  await page.getByRole('button', { name: '打开所在文件夹' }).first().click()
+  await expect(page.locator('.file-toolbar .breadcrumbs button').last()).toHaveText('来源')
+  await page.getByRole('checkbox', { name: '选择 甲.txt', exact: true }).check()
+  await page.getByRole('checkbox', { name: '选择 乙.txt', exact: true }).check()
+  await page.locator('.selection-bar').getByRole('button', { name: '移动到', exact: true }).click()
+  await expect(page.getByRole('dialog').getByRole('textbox')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '移到这里' })).toBeDisabled()
+  await page
+    .getByRole('navigation', { name: '目标文件夹' })
+    .getByRole('button', { name: scope, exact: true })
+    .click()
+  await page.getByRole('button', { name: '进入 目标', exact: true }).click()
+  await expect(page.getByRole('button', { name: '移到这里' })).toBeEnabled()
+  await page.screenshot({ path: `test-results/folder-picker-${browserName}.png`, fullPage: true })
+  const moveAttempts: string[] = []
+  await page.route('**/api/files/move', async (route) => {
+    moveAttempts.push(route.request().postDataJSON().from)
+    if (moveAttempts.length === 2)
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: '测试中的临时中断' }),
+      })
+    else await route.continue()
+  })
+  await page.getByRole('button', { name: '移到这里' }).click()
+  await expect(page.getByRole('alert')).toContainText('已完成 1 项，剩余 1 项')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.getByRole('button', { name: '重新读取', exact: true }).click()
+  await expect(page.getByRole('button', { name: '移到这里' })).toBeEnabled()
+  await page.getByRole('button', { name: '移到这里' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('status')).toHaveText('已移动 2 项')
+  expect(moveAttempts).toHaveLength(3)
+  expect(moveAttempts[2]).toBe(moveAttempts[1])
+  expect(moveAttempts[2]).not.toBe(moveAttempts[0])
+  await page.unroute('**/api/files/move')
+  await expect(page.locator('.file-row')).toHaveCount(0)
+  const url = (folder: string, name: string) =>
+    '/engine/files/' + [scope, folder, name].map(encodeURIComponent).join('/') + '?dl'
+  expect((await page.request.get(url('来源', '甲.txt'))).status()).toBe(404)
+  expect(await (await page.request.get(url('目标', '甲.txt'))).body()).toEqual(a)
+  expect(await (await page.request.get(url('目标', '乙.txt'))).body()).toEqual(b)
+  await page
+    .locator('.file-toolbar .breadcrumbs')
+    .getByRole('button', { name: scope, exact: true })
+    .click()
+  await page.getByRole('button', { name: '打开文件夹 目标', exact: true }).focus()
+  await page.keyboard.press('Enter')
+  const targetRow = page.locator('.file-row').filter({ hasText: '甲.txt' })
+  await targetRow.locator('summary').click()
+  await targetRow.getByRole('button', { name: '复制到', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: '目标文件夹' })
+    .getByRole('button', { name: scope, exact: true })
+    .click()
+  await page.getByRole('button', { name: '进入 来源', exact: true }).click()
+  await page.getByRole('button', { name: '复制到这里', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('status')).toHaveText('已复制 1 项')
+  expect(await (await page.request.get(url('来源', '甲.txt'))).body()).toEqual(a)
+  expect(await (await page.request.get(url('目标', '甲.txt'))).body()).toEqual(a)
+  await page.screenshot({ path: `test-results/folder-contents-${browserName}.png`, fullPage: true })
 })
 
 test('responsive navigation, no overflow, passwords keep case, logout', async ({
