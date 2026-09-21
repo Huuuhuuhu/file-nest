@@ -24,13 +24,14 @@ def main():
     if args.command == "init":
         if settings.identity():
             parser.error("已初始化")
-        password = getpass.getpass("设置访问密码（10–64 字节）: ")
+        username = input("用户名: ")
+        password = getpass.getpass("设置密码（10–64 字节）: ")
         if password != getpass.getpass("再次输入: "):
             parser.error("两次密码不一致")
         async def initialize():
             engine = Engine(settings)
             try:
-                await engine.initialize(password)
+                await engine.initialize(password, username)
             finally:
                 await engine.close()
         asyncio.run(initialize())

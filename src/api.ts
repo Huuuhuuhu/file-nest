@@ -1,3 +1,8 @@
+let actingUser = ''
+export const setActingUser = (id: string) => {
+  actingUser = id
+}
+export const actingUserId = () => actingUser
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -11,6 +16,9 @@ export async function api<T = any>(path: string, options: RequestInit = {}): Pro
     ...options,
     headers: {
       'X-File-Nest': '1',
+      ...(actingUser && !['/api/status', '/api/login', '/api/register', '/api/setup'].includes(path)
+        ? { 'X-File-Nest-User': actingUser }
+        : {}),
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       ...options.headers,
     },

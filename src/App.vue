@@ -7,7 +7,6 @@ import {
   Link,
   ArrowUpDown,
   Search,
-  Upload,
   Plus,
   FolderPlus,
   Menu,
@@ -28,17 +27,13 @@ import {
   Moon,
   ArrowUp,
   ArrowDown,
-  RefreshCw,
-  LockKeyhole,
-  Eye,
-  EyeOff,
   LoaderCircle,
   UploadCloud,
   AlignLeft,
 } from '@lucide/vue'
-import { api, post, fileURL, formatDate, download } from './api'
-import type { FileEntry, Note, NoteSummary, Share } from './types'
-import { addUploads, restoreUploads, uploads, stopAll } from './up2k'
+import { api, post, fileURL, formatDate, download, setActingUser } from './api'
+import type { FileEntry, Note, NoteSummary, Share, User } from './types'
+import { addUploads, restoreUploads, uploads, resetUploads } from './up2k'
 import { copyText, cleanHTML } from './clipboard'
 import { getHumanReadableFilesize as size } from './vendor/quantum/filesizes.js'
 import LoadingSpinner from './vendor/quantum/LoadingSpinner.vue'
@@ -49,6 +44,11 @@ import ShareDialog from './components/ShareDialog.vue'
 import Transfers from './components/Transfers.vue'
 import FolderPicker from './components/FolderPicker.vue'
 import PublicView from './components/PublicView.vue'
+import Avatar from './components/Avatar.vue'
+import AuthView from './components/AuthView.vue'
+import ProfileDialog from './components/ProfileDialog.vue'
+import UploadButton from './components/UploadButton.vue'
+import { droppedFiles } from './droppedFiles'
 
 const publicId = location.pathname.match(/^\/s\/([^/]+)\/?$/)?.[1]
 type Tab = 'files' | 'texts' | 'shares' | 'transfers'
@@ -62,11 +62,12 @@ const initialized = ref(true),
   authenticated = ref(false),
   booting = ref(true),
   setupAllowed = ref(true),
-  loginBusy = ref(false),
-  loginPassword = ref(''),
-  confirmPassword = ref(''),
-  showPassword = ref(false),
   loginError = ref('')
+const user = ref<User | null>(null),
+  profileOpen = ref(false)
+const avatarURL = computed(() =>
+  user.value?.avatar ? `/api/me/avatar?v=${user.value.id}-${user.value.updated}` : undefined,
+)
 const tab = ref<Tab>('files'),
   path = ref(''),
   query = ref(''),
@@ -220,26 +221,20 @@ watch(query, () => {
     void load()
   }, 250)
 })
-async function login() {
-  loginError.value = ''
-  if (!initialized.value && loginPassword.value !== confirmPassword.value) {
-    loginError.value = '两次输入的密码不一致'
-    return
-  }
-  loginBusy.value = true
-  try {
-    await post(initialized.value ? '/api/login' : '/api/setup', { password: loginPassword.value })
-    loginPassword.value = ''
-    confirmPassword.value = ''
-    initialized.value = true
-    authenticated.value = true
-    restoreUploads()
-    await load()
-  } catch (err: any) {
-    loginError.value = err.message
-  } finally {
-    loginBusy.value = false
-  }
+async function loggedIn(value: User) {
+  user.value = value
+  setActingUser(value.id)
+  initialized.value = true
+  authenticated.value = true
+  restoreUploads(value.id)
+  await load()
+}
+function profileSaved(value: User, message: string) {
+  user.value = value
+  profileOpen.value = false
+  mobileNav.value = false
+  dragDepth.value = 0
+  notify(message)
 }
 async function logout() {
   try {
@@ -250,7 +245,13 @@ async function logout() {
   }
 }
 function expired() {
-  stopAll()
+  resetUploads()
+  mobileNav.value = false
+  dragDepth.value = 0
+  setActingUser('')
+  user.value = null
+  profileOpen.value = false
+  loadVersion++
   authenticated.value = false
   files.value = []
   notes.value = []
@@ -260,6 +261,9 @@ function expired() {
   editorOpen.value = false
   shareTarget.value = null
   moveTarget.value = null
+  dialog.value = null
+  query.value = ''
+  path.value = ''
 }
 function chooseUpload(folder = false) {
   ;(folder ? folderInput.value : fileInput.value)?.click()
@@ -293,8 +297,10 @@ function newText() {
   editorOpen.value = true
 }
 async function openNote(note: Pick<Note, 'id'>) {
+  const account = user.value?.id
   try {
-    viewNote.value = await api('/api/notes/' + note.id)
+    const value = await api('/api/notes/' + note.id)
+    if (account === user.value?.id) viewNote.value = value
   } catch (err: any) {
     notify(err.message)
   }
@@ -420,36 +426,34 @@ async function drop(event: DragEvent) {
     (event.target as HTMLElement).closest('dialog')
   )
     return
-  const entries = Array.from(event.dataTransfer.items)
-    .map((item) => item.webkitGetAsEntry?.())
-    .filter(Boolean)
-  const output: File[] = []
-  async function walk(entry: any, parent = ''): Promise<void> {
-    if (entry.isFile) {
-      const file = await new Promise<File>((resolve, reject) => entry.file(resolve, reject))
-      Object.defineProperty(file, 'webkitRelativePath', { value: parent + file.name })
-      output.push(file)
-    } else {
-      const reader = entry.createReader()
-      let batch: any[]
-      do {
-        batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject))
-        for (const child of batch) await walk(child, parent + entry.name + '/')
-      } while (batch.length)
-    }
-  }
+  const destination = path.value,
+    account = user.value?.id
   try {
-    if (entries.length) for (const entry of entries) await walk(entry)
-    else output.push(...Array.from(event.dataTransfer.files))
-    if (output.length) {
-      addUploads(output, path.value)
-      navigate('transfers', path.value)
-      notify(`已添加 ${output.length} 个上传任务`)
+    const result = await droppedFiles(event.dataTransfer)
+    for (const folder of result.directories) {
+      if (account !== user.value?.id) return
+      const parts = folder.split('/')
+      const name = parts.pop()!
+      await post('/api/files/mkdir', {
+        path: [destination, ...parts].filter(Boolean).join('/'),
+        name,
+        ensure: true,
+      })
     }
-  } catch {
-    notify('部分文件夹无法读取，请使用“上传文件夹”')
+    if (account !== user.value?.id) return
+    if (result.files.length) {
+      addUploads(result.files, destination)
+      navigate('transfers', destination)
+      notify(`已添加 ${result.files.length} 个上传任务`)
+    } else if (result.directories.length) {
+      await load()
+      notify('文件夹已上传')
+    }
+  } catch (err: any) {
+    notify(err.message || '无法读取拖入的内容，请从上传按钮选择文件夹')
   }
 }
+
 function keydown(e: KeyboardEvent) {
   if (
     (e.ctrlKey || e.metaKey) &&
@@ -465,6 +469,7 @@ function keydown(e: KeyboardEvent) {
     !shareTarget.value &&
     !dialog.value &&
     !moveTarget.value &&
+    !profileOpen.value &&
     !document.querySelector('dialog[open]')
   ) {
     e.preventDefault()
@@ -493,8 +498,7 @@ onMounted(async () => {
     authenticated.value = status.authenticated
     setupAllowed.value = status.setupAllowed
     if (status.authenticated) {
-      restoreUploads()
-      await load()
+      await loggedIn(status.user)
     }
   } catch (err: any) {
     loginError.value = err.message
@@ -522,62 +526,13 @@ onBeforeUnmount(() => {
     <span class="brand-mark"><Layers :size="26" /></span><LoadingSpinner size="small" />
     <p>正在加载…</p>
   </div>
-  <div v-else-if="!authenticated" class="login-page">
-    <div class="login-brand brand">
-      <span class="brand-mark"><Layers :size="24" /></span><span>File Nest</span>
-    </div>
-    <main class="login-card">
-      <h1>{{ initialized ? '登录' : '设置访问密码' }}</h1>
-      <p v-if="!initialized">首次使用，请设置登录密码。</p>
-      <form @submit.prevent="login">
-        <label class="field"
-          >密码
-          <div class="password-field">
-            <input
-              v-model="loginPassword"
-              :type="showPassword ? 'text' : 'password'"
-              :autocomplete="initialized ? 'current-password' : 'new-password'"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck="false"
-              aria-label="访问密码"
-              required
-              autofocus
-            /><button
-              type="button"
-              class="icon-button"
-              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
-              @click="showPassword = !showPassword"
-            >
-              <EyeOff v-if="showPassword" :size="18" /><Eye v-else :size="18" />
-            </button></div
-        ></label>
-        <label v-if="!initialized" class="field"
-          >再次输入密码<input
-            v-model="confirmPassword"
-            class="input"
-            type="password"
-            autocomplete="new-password"
-            autocapitalize="off"
-            spellcheck="false"
-            aria-label="再次输入密码"
-            required
-        /></label>
-        <p v-if="loginError" class="notice error" role="alert">{{ loginError }}</p>
-        <p v-if="!initialized && !setupAllowed" class="notice error">
-          请先在服务器本地完成初始化。
-        </p>
-        <button
-          class="button login-submit"
-          :disabled="loginBusy || (!initialized && !setupAllowed)"
-        >
-          <LoaderCircle v-if="loginBusy" class="spin" :size="18" /><span>{{
-            loginBusy ? '请稍候…' : initialized ? '登录' : '保存密码'
-          }}</span>
-        </button>
-      </form>
-    </main>
-  </div>
+  <AuthView
+    v-else-if="!authenticated"
+    :initialized="initialized"
+    :setup-allowed="setupAllowed"
+    :initial-error="loginError"
+    @authenticated="loggedIn"
+  />
   <div
     v-else
     class="app-shell"
@@ -599,12 +554,9 @@ onBeforeUnmount(() => {
     />
     <aside class="sidebar" :class="{ open: mobileNav }">
       <a class="brand" href="/" @click.prevent="navigate('files')"
-        ><span class="brand-mark"><Layers :size="24" /></span
-        ><span>File Nest<small>文件与文本</small></span></a
+        ><span class="brand-mark"><Layers :size="24" /></span><span>File Nest</span></a
       >
-      <button class="button sidebar-upload" @click="chooseUpload()">
-        <Plus :size="20" />上传文件
-      </button>
+      <UploadButton sidebar @choose="chooseUpload" />
       <nav aria-label="主导航">
         <button
           v-for="item in tabs"
@@ -618,12 +570,10 @@ onBeforeUnmount(() => {
         </button>
       </nav>
       <div class="sidebar-bottom">
-        <div class="private-space">
-          <span class="status-dot" /><span>默认私有</span><LockKeyhole :size="13" />
-        </div>
         <div class="account-row">
-          <span class="avatar">我</span>
-          <div><strong>我的账号</strong><small>默认仅自己可见</small></div>
+          <button class="account-profile" @click="profileOpen = true">
+            <Avatar :src="avatarURL" /><strong>{{ user?.username }}</strong>
+          </button>
           <button class="icon-button" title="退出登录" aria-label="退出登录" @click="logout">
             <LogOut :size="17" />
           </button>
@@ -656,7 +606,13 @@ onBeforeUnmount(() => {
             @click="theme = theme === 'light' ? 'dark' : 'light'"
           >
             <Moon v-if="theme === 'light'" :size="19" /><Sun v-else :size="19" /></button
-          ><span class="topbar-divider" /><span class="avatar small-avatar">我</span>
+          ><span class="topbar-divider" /><button
+            class="profile-trigger"
+            aria-label="编辑账号"
+            @click="profileOpen = true"
+          >
+            <Avatar :src="avatarURL" />
+          </button>
         </div>
       </header>
       <main class="workspace">
@@ -669,9 +625,7 @@ onBeforeUnmount(() => {
               </h1>
             </div>
             <div class="button-row heading-actions">
-              <button class="button" aria-label="上传文件" @click="chooseUpload()">
-                <Upload :size="17" /><span>上传文件</span>
-              </button>
+              <UploadButton @choose="chooseUpload" />
               <button class="button secondary" aria-label="新建文件夹" @click="showDialog('mkdir')">
                 <FolderPlus :size="17" /><span>新建文件夹</span>
               </button>
@@ -687,11 +641,6 @@ onBeforeUnmount(() => {
               >
             </div>
             <div class="button-row">
-              <button class="text-button folder-upload" @click="chooseUpload(true)">
-                上传文件夹</button
-              ><button class="icon-button" title="刷新" aria-label="刷新文件" @click="load">
-                <RefreshCw :size="16" :class="{ spin: loading }" />
-              </button>
               <div class="view-switch">
                 <button
                   class="icon-button"
@@ -952,9 +901,6 @@ onBeforeUnmount(() => {
         </template>
         <Transfers v-else @choose="chooseUpload()" @open="navigate('files', $event)" />
       </main>
-      <footer class="workspace-footer">
-        <span>File Nest</span>
-      </footer>
     </div>
     <input
       ref="fileInput"
@@ -979,6 +925,12 @@ onBeforeUnmount(() => {
         <p>上传到 {{ path || '全部文件' }}</p>
       </div>
     </div>
+    <ProfileDialog
+      v-if="profileOpen && user"
+      :user="user"
+      @close="profileOpen = false"
+      @saved="profileSaved"
+    />
     <NoteEditor v-if="editorOpen" :note="editNote" @close="editorOpen = false" @saved="noteSaved" />
     <Modal v-if="viewNote" title="文本" wide @close="viewNote = null"
       ><div class="note-view-toolbar">

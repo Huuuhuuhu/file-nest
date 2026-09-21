@@ -1,3 +1,9 @@
+export interface User {
+  id: string
+  username: string
+  avatar: boolean
+  updated: number
+}
 export interface FileEntry {
   name: string
   path: string

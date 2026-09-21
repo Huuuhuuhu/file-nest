@@ -6,6 +6,7 @@ import json
 import secrets
 import socket
 import sys
+import time
 from argparse import Namespace
 from http.cookies import SimpleCookie
 from urllib.parse import quote
@@ -15,6 +16,7 @@ from copyparty.pwhash import PWHash
 from starlette.exceptions import HTTPException
 
 from .config import Settings, private_write
+from .store import Store
 
 HASH_ALGORITHM = "scrypt,13,2,8,1,64"
 
@@ -40,27 +42,47 @@ def safe_path(value: str) -> str:
     return value.strip("/")
 
 
-def engine_path(path: str = "", directory: bool = False) -> str:
+def volume(user_id: str) -> str:
+    return "files" if user_id == "owner" else "u_" + user_id
+
+
+def engine_path(path: str = "", directory: bool = False, user_id: str = "owner") -> str:
     clean = safe_path(path)
-    return "/files/" + quote(clean, safe="/") + ("/" if clean and directory else "")
+    return "/" + volume(user_id) + "/" + quote(clean, safe="/") + ("/" if clean and directory else "")
 
 
 class Engine:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, store: Store | None = None):
         self.settings = settings
         self.process: asyncio.subprocess.Process | None = None
         self.url = ""
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(60, read=180), trust_env=False, follow_redirects=False)
         self.lock = asyncio.Lock()
         self.log = None
+        self.owns_store = store is None
+        self.store = store or Store(settings.data / "state/app.db")
+        self.controller_token = ""
+        identity = settings.identity()
+        if identity:
+            # Preserve the original account, sessions, physical paths and native shares.
+            if "hash" in identity:
+                now = time.time()
+                self.store.db.execute("INSERT OR IGNORE INTO users (id,username,username_key,password,prefixed,updated,created) VALUES ('owner','admin','admin',?,0,?,?)", (identity["hash"], now, now))
+                identity.pop("hash")
+            identity.setdefault("controller", secrets.token_urlsafe(32))
+            private_write(settings.identity_path, json.dumps(identity))
 
-    async def initialize(self, password: str) -> None:
+    async def initialize(self, password: str, username: str = "admin", avatar: bytes | None = None) -> None:
         async with self.lock:
             if self.settings.identity():
-                raise HTTPException(409, "已经设置过密码，请直接登录")
+                raise HTTPException(409, "已经创建过账号，请直接登录或注册新账号")
             salt = secrets.token_hex(24)
-            hashed = await asyncio.to_thread(password_hash, valid_password(password), salt)
-            private_write(self.settings.identity_path, json.dumps({"salt": salt, "hash": hashed}))
+            hashed = await asyncio.to_thread(password_hash, "owner:" + valid_password(password), salt)
+            from .accounts import username as check_username
+            name, key = check_username(username)
+            now = time.time()
+            self.store.db.execute("INSERT INTO users (id,username,username_key,password,avatar,updated,created) VALUES ('owner',?,?,?,?,?,?)", (name, key, hashed, avatar, now, now))
+            private_write(self.settings.identity_path, json.dumps({"salt": salt, "controller": secrets.token_urlsafe(32)}))
             await self.start()
 
     async def start(self) -> None:
@@ -71,6 +93,29 @@ class Engine:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         data = self.settings.data
+        self.write_config(port)
+        config_path = data / "state/copyparty.conf"
+        self.log = open(data / "state/copyparty.log", "ab")
+        self.process = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "copyparty", "-c", str(config_path),
+            cwd=str(data / "state"), stdout=self.log, stderr=self.log,
+        )
+        self.url = f"http://127.0.0.1:{port}"
+        deadline = asyncio.get_running_loop().time() + 120
+        while asyncio.get_running_loop().time() < deadline:
+            if self.process.returncode is not None:
+                raise RuntimeError("Copyparty 启动失败，请检查数据目录 state/copyparty.log")
+            try:
+                r = await self.client.get(self.url + "/?ls", timeout=1)
+                if r.status_code < 500:
+                    return
+            except httpx.HTTPError:
+                pass
+            await asyncio.sleep(0.1)
+        raise RuntimeError("Copyparty 启动超时")
+
+    def write_config(self, port: int) -> None:
+        identity, data = self.settings.identity(), self.settings.data
         config = f"""[global]
   i: 127.0.0.1
   p: {port}
@@ -86,6 +131,7 @@ class Engine:
   no-dav
   dotpart
   no-bauth
+  usernames
   pw-urlp: A
   log-badpwd: 0
   # The gateway throttles the real client; all native requests share loopback.
@@ -107,33 +153,34 @@ class Engine:
   snap-wri: 30
 
 [accounts]
-  owner: {identity['hash']}
-
-[/files]
-  {(data / 'files').as_posix()}
-  accs:
-    rwmd.: owner
+  controller: {password_hash(identity['controller'], identity['salt'])}
 """
-        config_path = data / "state/copyparty.conf"
-        private_write(config_path, config)
-        self.log = open(data / "state/copyparty.log", "ab")
-        self.process = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "copyparty", "-c", str(config_path),
-            cwd=str(data / "state"), stdout=self.log, stderr=self.log,
-        )
-        self.url = f"http://127.0.0.1:{port}"
-        deadline = asyncio.get_running_loop().time() + 120
-        while asyncio.get_running_loop().time() < deadline:
-            if self.process.returncode is not None:
-                raise RuntimeError("Copyparty 启动失败，请检查数据目录 state/copyparty.log")
-            try:
-                r = await self.client.get(self.url + "/?ls", timeout=1)
-                if r.status_code < 500:
-                    return
-            except httpx.HTTPError:
-                pass
-            await asyncio.sleep(0.1)
-        raise RuntimeError("Copyparty 启动超时")
+        users = self.store.all("SELECT id,password FROM users")
+        for user in users:
+            config += f"  {user['id']}: {user['password']}\n"
+        # This private account only reloads config and is never exposed by the gateway.
+        control = data / "state/control"
+        control.mkdir(exist_ok=True, mode=0o700)
+        config += f"""
+[/control]
+  {control.as_posix()}
+  accs:
+    a: controller
+"""
+        for user in users:
+            user_id = user["id"]
+            directory = data / "files" if user_id == "owner" else data / "users" / user_id / "files"
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            config += f"\n[/{volume(user_id)}]\n  {directory.as_posix()}\n  accs:\n    rwmd.: {user_id}\n"
+        private_write(data / "state/copyparty.conf", config)
+
+    async def refresh(self) -> None:
+        """Called with the account lock held; native reload leaves transfers running."""
+        await self.ensure_ready()
+        if not self.controller_token:
+            self.controller_token = await self.login(self.settings.identity()["controller"], "controller")
+        self.write_config(int(self.url.rsplit(":", 1)[1]))
+        checked(await self.request("GET", "/?reload=cfg", self.controller_token))
 
     async def stop(self) -> None:
         if self.process and self.process.returncode is None:
@@ -150,6 +197,8 @@ class Engine:
     async def close(self) -> None:
         await self.stop()
         await self.client.aclose()
+        if self.owns_store:
+            self.store.close()
 
     async def request(self, method: str, path: str, token: str = "", **kwargs) -> httpx.Response:
         await self.ensure_ready()
@@ -175,10 +224,12 @@ class Engine:
                     except RuntimeError as exc:
                         raise HTTPException(503, "文件服务重启失败，请检查运行日志") from exc
 
-    async def login(self, password: str) -> str:
+    async def login(self, password: str, account: str = "owner") -> str:
         if not isinstance(password, str) or len(password.encode("utf-8")) > 64:
             raise HTTPException(401, "密码不正确")
-        r = await self.request("POST", "/", files={"act": (None, "login"), "cppwd": (None, password)})
+        user = self.store.one("SELECT prefixed FROM users WHERE id=?", (account,))
+        native_name = account if user and user["prefixed"] else ""
+        r = await self.request("POST", "/", files={"act": (None, "login"), "uname": (None, native_name), "cppwd": (None, password)})
         cookie = SimpleCookie()
         for value in r.headers.get_list("set-cookie"):
             cookie.load(value)
@@ -186,8 +237,8 @@ class Engine:
         if not item or item.value == "x":
             raise HTTPException(401, "密码不正确")
         token = item.value
-        check = await self.request("GET", "/files/?ls", token)
-        if check.status_code != 200 or check.json().get("acct") != "owner":
+        check = await self.request("GET", "/?ls", token)
+        if check.status_code != 200 or check.json().get("acct") != account:
             raise HTTPException(401, "密码不正确")
         return token
 

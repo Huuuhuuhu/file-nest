@@ -2,18 +2,25 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from pathlib import Path
 from dataclasses import dataclass
 
 
 def private_write(path: Path, data: str | bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    flags = os.O_CREAT | os.O_TRUNC | os.O_WRONLY
-    fd = os.open(path, flags, 0o600)
-    with os.fdopen(fd, "wb") as stream:
-        stream.write(data.encode("utf-8") if isinstance(data, str) else data)
-    if os.name != "nt":
-        path.chmod(0o600)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".write-")
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data.encode("utf-8") if isinstance(data, str) else data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        if os.name != "nt":
+            path.chmod(0o600)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 @dataclass

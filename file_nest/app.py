@@ -7,6 +7,7 @@ import logging
 import re
 import secrets
 import shutil
+import sqlite3
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,7 +24,8 @@ from starlette.routing import Route, Mount
 from starlette.staticfiles import StaticFiles
 
 from .config import Settings
-from .engine import Engine, checked, engine_path, safe_path, password_hash
+from .engine import Engine, checked, engine_path, safe_path, password_hash, valid_password, volume
+from .accounts import username, avatar, profile
 from .store import Store
 from .texts import ASSET, present_note, sanitize_html
 
@@ -78,7 +80,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
     settings = settings or Settings.local()
     settings.prepare()
     store = Store(settings.data / "state/app.db")
-    engine = Engine(settings)
+    engine = Engine(settings, store)
+    account_lock = asyncio.Lock()
     attempts: dict[str, list[float]] = {}
     archive_tickets: dict[str, dict] = {}
 
@@ -95,6 +98,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         session = store.lookup(request.cookies.get(COOKIE, ""), "owner")
         if not session:
             raise HTTPException(401, "请先登录")
+        expected = request.headers.get("x-file-nest-user")
+        if expected and expected != session["user_id"]:
+            raise HTTPException(401, "账号已在其他页面切换，请刷新后重试")
         return session
 
     def throttle(request: Request, key: str = "login"):
@@ -110,34 +116,125 @@ def create_app(settings: Settings | None = None) -> Starlette:
             raise HTTPException(429, "尝试次数过多，请五分钟后再试")
         attempts[key] = recent + [now]
 
-    def session_response(request, token: str, cookie: str = COOKIE, duration: int = 30 * 86400):
-        response = JSONResponse({"ok": True})
+    def session_response(request, token: str, cookie: str = COOKIE, duration: int = 30 * 86400, user: dict | None = None):
+        response = JSONResponse({"ok": True} | ({"user": profile(user)} if user else {}))
         response.set_cookie(cookie, token, httponly=True, secure=request.url.scheme == "https", samesite="strict", max_age=duration)
         return response
 
     async def status(request):
         session = store.lookup(request.cookies.get(COOKIE, ""), "owner")
-        return JSONResponse({"initialized": bool(settings.identity()), "authenticated": bool(session), "setupAllowed": settings.allow_setup, "ready": bool(engine.process and engine.process.returncode is None)})
+        user = store.one("SELECT * FROM users WHERE id=?", (session["user_id"],)) if session else None
+        return JSONResponse({"initialized": bool(settings.identity()), "authenticated": bool(user), "user": profile(user) if user else None, "setupAllowed": settings.allow_setup, "ready": bool(engine.process and engine.process.returncode is None)})
 
     async def setup(request):
         if not settings.allow_setup or not request.client or request.client.host not in ("127.0.0.1", "::1", "testclient"):
             raise HTTPException(403, "请在服务器本地运行初始化命令")
         if request.url.hostname not in ("localhost", "127.0.0.1", "::1", "testserver"):
             raise HTTPException(403, "首次设置只能通过本机地址访问")
-        data = await body(request, 4096)
-        await engine.initialize(data.get("password", ""))
+        data = await body(request, 2_810_000)
+        name, _ = username(data.get("username", "admin"))
+        picture = await asyncio.to_thread(avatar, data.get("avatar"))
+        await engine.initialize(data.get("password", ""), name, picture)
         token = await engine.login(data["password"])
-        return session_response(request, store.session("owner", token))
+        return session_response(request, store.session("owner", token), user=store.one("SELECT * FROM users WHERE id='owner'"))
+
+    async def register(request):
+        throttle(request, "register")
+        if not settings.identity():
+            raise HTTPException(409, "请先在本机创建首个账号")
+        data = await body(request, 2_810_000)
+        name, key = username(data.get("username"))
+        password = valid_password(data.get("password"))
+        picture = await asyncio.to_thread(avatar, data.get("avatar"))
+        user_id, now = secrets.token_hex(16), time.time()
+        hashed = await asyncio.to_thread(password_hash, user_id + ":" + password, settings.identity()["salt"])
+        async with account_lock:
+            try:
+                store.db.execute("INSERT INTO users (id,username,username_key,password,avatar,updated,created) VALUES (?,?,?,?,?,?,?)", (user_id, name, key, hashed, picture, now, now))
+            except sqlite3.IntegrityError:
+                raise HTTPException(409, "这个用户名已被使用")
+            try:
+                await engine.refresh()
+                token = await engine.login(password, user_id)
+            except Exception:
+                store.db.execute("DELETE FROM users WHERE id=?", (user_id,))
+                await engine.refresh()
+                raise
+            return session_response(request, store.session("owner", token, user_id=user_id), user=store.one("SELECT * FROM users WHERE id=?", (user_id,)))
 
     async def login(request):
         throttle(request)
         data = await body(request, 4096)
         if not settings.identity():
-            raise HTTPException(409, "请先设置访问密码")
-        token = await engine.login(data.get("password", ""))
-        return session_response(request, store.session("owner", token))
+            raise HTTPException(409, "请先创建账号")
+        try:
+            _, key = username(data.get("username", "admin"))
+        except HTTPException:
+            raise HTTPException(401, "用户名或密码不正确")
+        async with account_lock:
+            user = store.one("SELECT * FROM users WHERE username_key=?", (key,))
+            if not user:
+                await asyncio.to_thread(password_hash, "invalid-login", settings.identity()["salt"])
+                raise HTTPException(401, "用户名或密码不正确")
+            try:
+                token = await engine.login(data.get("password", ""), user["id"])
+            except HTTPException as exc:
+                if exc.status_code == 401:
+                    raise HTTPException(401, "用户名或密码不正确") from exc
+                raise
+            return session_response(request, store.session("owner", token, user_id=user["id"]), user=user)
+
+    async def me(request):
+        session = owner(request)
+        user_id = session["user_id"]
+        if request.method == "GET":
+            return JSONResponse(profile(store.one("SELECT * FROM users WHERE id=?", (user_id,))))
+        data = await body(request, 2_810_000)
+        name, key = username(data.get("username"))
+        picture = await asyncio.to_thread(avatar, data["avatar"]) if "avatar" in data else None
+        async with account_lock:
+            user = store.one("SELECT * FROM users WHERE id=?", (user_id,))
+            try:
+                store.db.execute("UPDATE users SET username=?,username_key=?,avatar=?,updated=? WHERE id=?", (name, key, picture if "avatar" in data else user["avatar"], time.time(), user_id))
+            except sqlite3.IntegrityError:
+                raise HTTPException(409, "这个用户名已被使用")
+            return JSONResponse(profile(store.one("SELECT * FROM users WHERE id=?", (user_id,))))
+
+    async def my_avatar(request):
+        user = store.one("SELECT avatar FROM users WHERE id=?", (owner(request)["user_id"],))
+        if not user or not user["avatar"]:
+            raise HTTPException(404, "尚未设置头像")
+        return Response(user["avatar"], media_type="image/png")
+
+    async def change_password(request):
+        session = owner(request)
+        throttle(request, "password:" + session["user_id"])
+        data = await body(request, 4096)
+        password = valid_password(data.get("password"))
+        user_id = session["user_id"]
+        async with account_lock:
+            user = store.one("SELECT * FROM users WHERE id=?", (user_id,))
+            try:
+                await engine.login(data.get("currentPassword", ""), user_id)
+            except HTTPException as exc:
+                if exc.status_code == 401:
+                    raise HTTPException(400, "当前密码不正确") from exc
+                raise
+            hashed = await asyncio.to_thread(password_hash, user_id + ":" + password, settings.identity()["salt"])
+            store.db.execute("UPDATE users SET password=?,prefixed=1 WHERE id=?", (hashed, user_id))
+            try:
+                await engine.refresh()
+                token = await engine.login(password, user_id)
+            except Exception:
+                store.db.execute("UPDATE users SET password=?,prefixed=? WHERE id=?", (user["password"], user["prefixed"], user_id))
+                await engine.refresh()
+                raise
+            store.db.execute("DELETE FROM sessions WHERE scope='owner' AND user_id=?", (user_id,))
+            return session_response(request, store.session("owner", token, user_id=user_id), user=user)
 
     async def logout(request):
+        if request.headers.get("x-file-nest-user"):
+            owner(request)
         value = request.cookies.get(COOKIE, "")
         store.db.execute("DELETE FROM sessions WHERE id=?", (store.digest(value),))
         response = JSONResponse({"ok": True})
@@ -147,7 +244,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def files(request):
         session = owner(request)
         path = safe_path(request.query_params.get("path", ""))
-        r = checked(await engine.request("GET", engine_path(path, True) + "?ls&dots", session["engine_token"]))
+        r = checked(await engine.request("GET", engine_path(path, True, session["user_id"]) + "?ls&dots", session["engine_token"]))
         return JSONResponse({"items": listing(r.json(), path), "path": path})
 
     async def mkdir(request):
@@ -157,7 +254,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
         name = safe_path(data.get("name", ""))
         if not name or "/" in name:
             raise HTTPException(400, "请填写一个有效的文件夹名称")
-        checked(await engine.request("POST", engine_path(path, True), session["engine_token"], files={"act": (None, "mkdir"), "name": (None, name)}))
+        if data.get("ensure") is True:
+            current = checked(await engine.request("GET", engine_path(path, True, session["user_id"]) + "?ls&dots", session["engine_token"]))
+            if any(entry["name"] == name and entry["directory"] for entry in listing(current.json(), path)):
+                return JSONResponse({"ok": True})
+        checked(await engine.request("POST", engine_path(path, True, session["user_id"]), session["engine_token"], files={"act": (None, "mkdir"), "name": (None, name)}))
         return JSONResponse({"ok": True})
 
     async def move(request):
@@ -169,7 +270,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if src == dst or dst.startswith(src + "/"):
             raise HTTPException(400, "不能移动或复制到自身或自己的子文件夹")
         op = "copy" if data.get("copy") else "move"
-        checked(await engine.request("POST", engine_path(src) + "?" + op + "=" + quote("/files/" + dst, safe=""), session["engine_token"]))
+        checked(await engine.request("POST", engine_path(src, user_id=session["user_id"]) + "?" + op + "=" + quote("/" + volume(session["user_id"]) + "/" + dst, safe=""), session["engine_token"]))
         return JSONResponse({"ok": True})
 
     async def delete_files(request):
@@ -181,7 +282,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         paths = [safe_path(p) for p in paths]
         if any(not p for p in paths):
             raise HTTPException(400, "不能删除根目录")
-        checked(await engine.request("POST", "/files/?delete", session["engine_token"], json=["/files/" + p for p in paths]))
+        root = engine_path(user_id=session["user_id"])
+        checked(await engine.request("POST", root + "?delete", session["engine_token"], json=[root + p for p in paths]))
         return JSONResponse({"ok": True})
 
     async def search(request):
@@ -191,10 +293,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return JSONResponse({"items": []})
         # Quote input for the engine's search syntax instead of executing raw operators.
         escaped = query.replace('"', '').replace("\\", "")
-        r = checked(await engine.request("POST", "/files/?srch", session["engine_token"], json={"q": 'name like "*' + escaped + '*"', "n": 250}))
+        r = checked(await engine.request("POST", engine_path(user_id=session["user_id"]) + "?srch", session["engine_token"], json={"q": 'name like "*' + escaped + '*"', "n": 250}))
         items = []
         for item in r.json().get("hits", []):
-            path = unquote(item["rp"]).removeprefix("files/")
+            prefix = volume(session["user_id"]) + "/"
+            raw_path = unquote(item["rp"])
+            if not raw_path.startswith(prefix):
+                continue
+            path = raw_path.removeprefix(prefix)
             items.append({"name": path.rsplit("/", 1)[-1], "path": path, "size": item.get("sz", 0), "modified": item.get("ts", 0), "directory": False})
         return JSONResponse({"items": items, "truncated": len(items) >= 250})
 
@@ -252,7 +358,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if not ticket or ticket["expires"] < time.time() or ticket["owner"] != session["id"]:
             raise HTTPException(404, "下载链接已失效，请重新选择下载")
         await engine.ensure_ready()
-        req = engine.client.build_request("POST", engine.url + engine_path(ticket["parent"], True) + "?zip", headers={"PW": session["engine_token"], "Cookie": "", "Accept-Encoding": "identity"}, files={"act": (None, "zip"), "files": (None, "\n".join(quote(n, safe="") for n in ticket["names"]))})
+        req = engine.client.build_request("POST", engine.url + engine_path(ticket["parent"], True, session["user_id"]) + "?zip", headers={"PW": session["engine_token"], "Cookie": "", "Accept-Encoding": "identity"}, files={"act": (None, "zip"), "files": (None, "\n".join(quote(n, safe="") for n in ticket["names"]))})
         response = await engine.client.send(req, stream=True)
         if response.status_code >= 400:
             await response.aclose()
@@ -263,27 +369,42 @@ def create_app(settings: Settings | None = None) -> Starlette:
         session = owner(request)
         path = safe_path(request.path_params.get("path", ""))
         trailing = request.url.path.endswith("/")
-        url = engine_path(path, trailing)
+        url = engine_path(path, trailing, session["user_id"])
+        if request.method == "POST" and request.headers.get("content-type", "").split(";")[0] == "application/json":
+            payload = await body(request, 512 * 1024)
+            # Native reload briefly refuses handshakes; retry this idempotent operation only.
+            deadline = time.monotonic() + 15
+            while True:
+                response = await engine.request("POST", url, session["engine_token"], json=payload)
+                if response.status_code != 503 or time.monotonic() >= deadline:
+                    break
+                await asyncio.sleep(0.15)
+            result = checked(response).json()
+            prefix = "/" + volume(session["user_id"]) + "/"
+            if not isinstance(result.get("purl"), str) or not result["purl"].startswith(prefix):
+                raise HTTPException(502, "上传服务返回了无效路径")
+            result["purl"] = "/files/" + result["purl"][len(prefix):]
+            return JSONResponse(result)
         params = request.query_params
         if request.method in ("GET", "HEAD"):
             # All file reads are downloads. No uploaded HTML, preview or engine UI execution.
             url += "?zip" if "zip" in params else "?dl"
         return await proxy(request, url, session["engine_token"], request.method in ("GET", "HEAD"))
 
-    def note_by_id(note_id):
+    def note_by_id(note_id, user_id):
         if not isinstance(note_id, str) or not re.fullmatch(r"[a-f0-9]{32}", note_id):
             raise HTTPException(404, "文本不存在或已删除")
-        note = store.one("SELECT * FROM notes WHERE id=?", (note_id,))
+        note = store.one("SELECT * FROM notes WHERE id=? AND user_id=?", (note_id, user_id))
         if not note:
             raise HTTPException(404, "文本不存在或已删除")
         return note
 
     async def notes(request):
-        owner(request)
+        session = owner(request)
         if request.method == "GET":
             q = request.query_params.get("q", "")[:200]
             # Bound each preview; the full document is fetched only when opened.
-            rows = store.all("SELECT id,kind,substr(text,1,200) AS excerpt,substr(html,1,6000) AS html,revision,created,updated FROM notes WHERE instr(lower(text),lower(?))>0 ORDER BY updated DESC", (q,))
+            rows = store.all("SELECT id,kind,substr(text,1,200) AS excerpt,substr(html,1,6000) AS html,revision,created,updated FROM notes WHERE user_id=? AND instr(lower(text),lower(?))>0 ORDER BY updated DESC", (session["user_id"], q))
             items = []
             for row in rows:
                 item = present_note(row)
@@ -293,9 +414,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return await save_note(request)
 
     async def save_note(request, note_id=None):
-        owner(request)
+        session = owner(request)
         data = await body(request)
-        previous = note_by_id(note_id) if note_id else None
+        previous = note_by_id(note_id, session["user_id"]) if note_id else None
         if previous and data.get("revision") != previous["revision"]:
             raise HTTPException(409, "这条文本已在其他页面更新，请重新打开后再修改")
         note_id = note_id or secrets.token_hex(16)
@@ -315,17 +436,17 @@ def create_app(settings: Settings | None = None) -> Starlette:
             if not row.rowcount:
                 raise HTTPException(409, "文本已更新，请重新打开")
         else:
-            store.db.execute("INSERT INTO notes (id,title,kind,text,html,created,updated) VALUES (?,?,?,?,?,?,?)", (note_id, "", kind, text, html, now, now))
+            store.db.execute("INSERT INTO notes (id,title,kind,text,html,created,updated,user_id) VALUES (?,?,?,?,?,?,?,?)", (note_id, "", kind, text, html, now, now, session["user_id"]))
         if assets.exists():
             for file in assets.iterdir():
                 if ASSET.fullmatch(file.name) and "asset:" + file.name not in html:
                     file.unlink()
-        return JSONResponse(present_note(note_by_id(note_id)), status_code=200 if previous else 201)
+        return JSONResponse(present_note(note_by_id(note_id, session["user_id"])), status_code=200 if previous else 201)
 
     async def note(request):
-        owner(request)
+        session = owner(request)
         note_id = request.path_params["id"]
-        value = note_by_id(note_id)
+        value = note_by_id(note_id, session["user_id"])
         if request.method == "GET":
             return JSONResponse(present_note(value))
         if request.method == "PUT":
@@ -346,8 +467,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return FileResponse(path)
 
     async def asset(request):
-        owner(request)
-        return asset_response(note_by_id(request.path_params["id"]), request.path_params["key"])
+        session = owner(request)
+        return asset_response(note_by_id(request.path_params["id"], session["user_id"]), request.path_params["key"])
 
     def get_share(key):
         share = store.one("SELECT * FROM shares WHERE id=?", (key,))
@@ -369,7 +490,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         session = owner(request)
         if request.method == "GET":
             # Excerpts belong only to the authenticated owner's list, never locked public metadata.
-            rows = store.all("SELECT shares.*, substr(notes.text,1,200) AS excerpt FROM shares LEFT JOIN notes ON shares.note_id=notes.id ORDER BY shares.created DESC")
+            rows = store.all("SELECT shares.*, substr(notes.text,1,200) AS excerpt FROM shares LEFT JOIN notes ON shares.note_id=notes.id AND shares.user_id=notes.user_id WHERE shares.user_id=? ORDER BY shares.created DESC", (session["user_id"],))
             return JSONResponse({"items": [public_share(s) | {"excerpt": s["excerpt"] or ""} for s in rows]})
         data = await body(request, 128 * 1024)
         kind = data.get("kind")
@@ -385,7 +506,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         now, paths, note_id = time.time(), [], None
         if kind == "note":
             note_id = data.get("noteId")
-            note_by_id(note_id)
+            note_by_id(note_id, session["user_id"])
             title = "文本分享"
         elif kind == "files":
             paths = data.get("paths", [])
@@ -393,16 +514,17 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 raise HTTPException(400, "请选择要分享的内容")
             paths = [safe_path(p) + ("/" if p.endswith("/") else "") for p in paths]
             title = paths[0].rstrip("/").rsplit("/", 1)[-1] if len(paths) == 1 else f"{len(paths)} 个文件"
-            checked(await engine.request("POST", "/files/?share", session["engine_token"], json={"k": key, "vp": ["/files/" + p for p in paths], "perms": ["read", "get"], "exp": str(minutes), "pw": ""}))
+            root = engine_path(user_id=session["user_id"])
+            checked(await engine.request("POST", root + "?share", session["engine_token"], json={"k": key, "vp": [root + p for p in paths], "perms": ["read", "get"], "exp": str(minutes), "pw": ""}))
         else:
             raise HTTPException(400, "分享类型无效")
-        store.db.execute("INSERT INTO shares VALUES (?,?,?,?,?,?,?,?,?)", (key, kind, title, json.dumps(paths), note_id, hashed, salt, now, now + minutes * 60 if minutes else 0))
+        store.db.execute("INSERT INTO shares (id,kind,title,paths,note_id,password,salt,created,expires,user_id) VALUES (?,?,?,?,?,?,?,?,?,?)", (key, kind, title, json.dumps(paths), note_id, hashed, salt, now, now + minutes * 60 if minutes else 0, session["user_id"]))
         return JSONResponse(public_share(get_share(key)), status_code=201)
 
     async def revoke_share(request):
         session = owner(request)
         key = request.path_params["id"]
-        share = store.one("SELECT * FROM shares WHERE id=?", (key,))
+        share = store.one("SELECT * FROM shares WHERE id=? AND user_id=?", (key, session["user_id"]))
         if not share:
             raise HTTPException(404, "分享不存在")
         # Remove public authorization first, even if the engine is temporarily unavailable.
@@ -421,7 +543,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if not unlocked:
             return JSONResponse({"share": public_share(share), "locked": True})
         if share["kind"] == "note":
-            return JSONResponse({"share": public_share(share), "note": present_note(note_by_id(share["note_id"]), share["id"])})
+            return JSONResponse({"share": public_share(share), "note": present_note(note_by_id(share["note_id"], share["user_id"]), share["id"])})
         path = safe_path(request.query_params.get("path", ""))
         url = "/s/" + share["id"] + "/" + quote(path, safe="/") + ("/" if path else "") + "?ls"
         r = checked(await engine.request("GET", url))
@@ -445,7 +567,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         require_share(request, share)
         if share["kind"] != "note":
             raise HTTPException(404)
-        return asset_response(note_by_id(share["note_id"]), request.path_params["key"])
+        return asset_response(note_by_id(share["note_id"], share["user_id"]), request.path_params["key"])
 
     async def public_download(request):
         share = get_share(request.path_params["id"])
@@ -471,6 +593,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
     routes = [
         Route("/api/status", status), Route("/api/setup", setup, methods=["POST"]),
         Route("/api/login", login, methods=["POST"]), Route("/api/logout", logout, methods=["POST"]),
+        Route("/api/register", register, methods=["POST"]),
+        Route("/api/me", me, methods=["GET", "PUT"]), Route("/api/me/avatar", my_avatar),
+        Route("/api/me/password", change_password, methods=["POST"]),
         Route("/api/files", files), Route("/api/files/mkdir", mkdir, methods=["POST"]),
         Route("/api/files/move", move, methods=["POST"]), Route("/api/files/delete", delete_files, methods=["POST"]),
         Route("/api/search", search), Route("/api/notes", notes, methods=["GET", "POST"]),

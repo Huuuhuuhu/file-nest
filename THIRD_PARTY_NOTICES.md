@@ -10,6 +10,7 @@
 - 从 `frontend/src/css/_variables.css`、`_buttons.css`、`components/LoadingSpinner.vue`、`utils/filesizes.js` 复制到 `src/vendor/quantum/`，仅清理行尾空白，保留原实现。外围样式在 `src/style.css` 中覆盖和补充。
 - 文件列表、导航、文本与分享页面是依据讨论后的范围编写的适配界面，不能称为完整 Quantum 前端的无修改移植。
 - 不使用 Quantum 名称、商标或标志暗示官方背书。
+- `src/droppedFiles.ts` 的目录分批读取方法适配自 `frontend/src/utils/upload.js`，转换为 TypeScript 并用于文件/空目录收集；保留循环读取到空批次的行为。
 
 ## Copyparty
 
@@ -34,6 +35,7 @@
 | Lucide | 图标组件 | ISC；部分 Feather 衍生图标为 MIT，见附带全文 |
 | Starlette / Uvicorn / HTTPX | 应用路由与流式 HTTP | BSD-3-Clause |
 | nh3 / ammonia | 后端 HTML 清理 | MIT 等包内声明 |
+| Pillow | 头像格式校验、解码、尺寸调整与重新编码 | MIT-CMU / HPND 及包内各组件声明 |
 | Copyparty 依赖 Jinja2 / MarkupSafe | 上游模板功能 | BSD-3-Clause |
 
 `licenses/` 保留直接复制源码和前端分发涉及的主要许可全文。构建时 `scripts/licenses.mjs` 会把这些声明以及已安装前端运行依赖携带的 LICENSE/NOTICE 文件汇集到 `dist/`。

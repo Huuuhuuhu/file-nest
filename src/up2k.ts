@@ -5,7 +5,7 @@
  * See licenses/COPYPARTY-MIT.txt and THIRD_PARTY_NOTICES.md.
  */
 import { reactive, markRaw, ref } from 'vue'
-import { api, post, ApiError, encodePath } from './api'
+import { api, post, ApiError, encodePath, actingUserId } from './api'
 
 export function chunkSize(filesize: number): number {
   let size = 1024 * 1024,
@@ -42,18 +42,20 @@ export interface UploadTask {
   file?: File
 }
 // Retain the existing key so older unfinished tasks also survive this update.
-const STORAGE = 'file-nest:pending-uploads'
+const LEGACY_STORAGE = 'file-nest:pending-uploads'
+let storage = LEGACY_STORAGE
 export const uploads = reactive<UploadTask[]>([])
 export const historyError = ref('')
 const controllers = new Map<string, AbortController>()
 let started = false
 let active = 0
 
-export function restoreUploads() {
+export function restoreUploads(userId = 'owner') {
   if (started) return
+  storage = userId === 'owner' ? LEGACY_STORAGE : `${LEGACY_STORAGE}:${userId}`
   started = true
   try {
-    const values = JSON.parse(localStorage.getItem(STORAGE) || '[]') as UploadTask[]
+    const values = JSON.parse(localStorage.getItem(storage) || '[]') as UploadTask[]
     if (!Array.isArray(values)) throw new Error('Invalid upload history')
     for (const t of values)
       if (
@@ -84,8 +86,9 @@ export function restoreUploads() {
   }
 }
 function persist() {
+  if (!started) return
   try {
-    localStorage.setItem(STORAGE, JSON.stringify(uploads.map(({ file: _, ...t }) => t)))
+    localStorage.setItem(storage, JSON.stringify(uploads.map(({ file: _, ...t }) => t)))
     historyError.value = ''
   } catch {
     historyError.value = '浏览器未能保存传输记录，刷新后可能丢失。文件上传不受影响。'
@@ -155,6 +158,12 @@ export function clearCompleted() {
 }
 export function stopAll() {
   for (const task of uploads) if (!['done', 'reselect'].includes(task.stage)) pauseUpload(task)
+}
+export function resetUploads() {
+  stopAll()
+  uploads.splice(0)
+  started = false
+  historyError.value = ''
 }
 function abortCheck(signal: AbortSignal) {
   if (signal.aborted) throw new DOMException('已暂停', 'AbortError')
@@ -319,6 +328,7 @@ function sendChunk(
     xhr.open('POST', url)
     xhr.timeout = 180000
     xhr.setRequestHeader('X-File-Nest', '1')
+    if (actingUserId()) xhr.setRequestHeader('X-File-Nest-User', actingUserId())
     xhr.setRequestHeader('Content-Type', 'application/octet-stream')
     xhr.setRequestHeader('X-Up2k-Hash', hash)
     xhr.setRequestHeader('X-Up2k-Wark', wark)

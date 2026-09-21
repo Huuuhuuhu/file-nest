@@ -196,14 +196,6 @@ button {
   color: white;
   box-shadow: 0 4px 12px #2587e823;
 }
-.brand small {
-  display: block;
-  font-size: 10px;
-  font-weight: 400;
-  color: var(--muted);
-  letter-spacing: 0.25px;
-  margin-top: 3px;
-}
 .app-shell {
   min-height: 100vh;
   display: flex;
@@ -224,10 +216,10 @@ button {
 }
 .sidebar-upload {
   margin: 34px 7px 30px;
+}
+.sidebar-upload > summary {
   min-height: 44px;
-  justify-content: flex-start;
-  padding-left: 20px;
-  box-shadow: 0 4px 12px #2587e81c;
+  justify-content: center;
 }
 .sidebar nav {
   display: flex;
@@ -265,24 +257,6 @@ button {
   margin-top: auto;
   padding-top: 40px;
 }
-.private-space {
-  margin: 0 14px 18px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 11px;
-  color: var(--muted);
-}
-.private-space svg {
-  margin-left: auto;
-}
-.status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #52b694;
-  box-shadow: 0 0 0 3px #52b69414;
-}
 .account-row {
   border-top: 1px solid var(--line);
   padding: 20px 2px;
@@ -290,19 +264,10 @@ button {
   gap: 10px;
   align-items: center;
 }
-.account-row > div {
-  flex: 1;
-}
 .account-row strong {
   font-size: 12px;
   font-weight: 550;
   display: block;
-}
-.account-row small {
-  display: block;
-  font-size: 9px;
-  color: var(--muted);
-  margin-top: 4px;
 }
 .avatar {
   display: inline-flex;
@@ -315,11 +280,137 @@ button {
   color: #7789af;
   font-size: 12px;
   flex-shrink: 0;
+  overflow: hidden;
 }
-.small-avatar {
-  width: 30px;
-  height: 30px;
-  font-size: 11px;
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.avatar-large {
+  width: 72px;
+  height: 72px;
+}
+.account-profile {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  text-align: left;
+}
+.account-profile strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.profile-trigger,
+.avatar-edit {
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  display: inline-flex;
+}
+.avatar-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.avatar-picker-actions {
+  display: flex;
+  gap: 16px;
+}
+.avatar-picker .notice {
+  width: 100%;
+}
+.profile-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--surfaceSecondary);
+  border-radius: 10px;
+  margin-bottom: 25px;
+}
+.profile-tabs button {
+  flex: 1;
+  padding: 10px;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+}
+.profile-tabs button.active {
+  background: var(--surfacePrimary);
+  color: var(--ink);
+  box-shadow: 0 1px 4px #243b630c;
+}
+.auth-switch {
+  display: flex;
+  margin: 16px auto 0;
+}
+.upload-menu {
+  position: relative;
+  flex-shrink: 0;
+}
+.upload-menu summary {
+  display: flex;
+  cursor: pointer;
+  list-style: none;
+}
+.upload-menu summary::-webkit-details-marker {
+  display: none;
+}
+.upload-options {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 160px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  background: var(--surfacePrimary);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  z-index: 35;
+}
+.upload-options button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 12px;
+  background: none;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.upload-options button:hover {
+  background: var(--hover);
+}
+.sidebar-upload .upload-options {
+  left: 0;
+  right: 0;
+}
+.topbar {
+  gap: 24px;
+}
+.topbar-actions {
+  flex-shrink: 0;
+}
+.login-card {
+  margin-block: auto;
+}
+.login-page {
+  gap: 32px;
+}
+.profile-body {
+  padding: 23px 24px 0;
+}
+.profile-body + .modal-footer {
+  margin: 20px 24px 0;
 }
 .main-shell {
   margin-left: 238px;
@@ -345,7 +436,17 @@ button {
   align-items: center;
   gap: 11px;
   color: var(--muted);
-  width: min(460px, 80%);
+  width: min(460px, 100%);
+  min-width: 0;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--canvas);
+}
+.search-box:focus-within {
+  border-color: var(--primaryColor);
+  box-shadow: 0 0 0 3px #2587e813;
 }
 .search-box input {
   background: none;
@@ -467,11 +568,6 @@ button {
 .view-switch .active {
   color: var(--primaryColor);
   background: var(--blue-soft);
-}
-.folder-upload {
-  font-size: 11px;
-  color: var(--muted);
-  margin-right: 6px;
 }
 .file-container {
   border: 1px solid var(--line);
@@ -816,18 +912,6 @@ button {
   font-weight: 500;
   color: var(--muted);
   margin: 0;
-}
-.workspace-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 14px 44px 21px;
-  color: #a2adbc;
-  font-size: 10px;
-}
-.workspace-footer span:first-child {
-  font-weight: 650;
-  letter-spacing: 0.4px;
 }
 .notes-grid {
   display: grid;
@@ -1715,9 +1799,6 @@ button {
     font-size: 12px;
     padding: 10px 12px;
   }
-  .workspace-footer {
-    padding: 16px 28px;
-  }
   .file-identity {
     gap: 10px;
   }
@@ -1735,9 +1816,6 @@ button {
   }
   .section-heading h1 {
     font-size: 23px;
-  }
-  .folder-upload {
-    display: none;
   }
   .notes-grid {
     grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
@@ -1775,20 +1853,26 @@ button {
   .topbar-actions {
     gap: 7px;
   }
-  .topbar-divider,
-  .topbar .avatar {
+  .topbar-divider {
     display: none;
   }
   .search-box {
     flex: 1;
     width: auto;
     gap: 7px;
+    min-height: 38px;
+    padding: 0 9px;
   }
   .search-box kbd {
     display: none;
   }
   .search-box input {
     font-size: 12px;
+  }
+  .heading-actions .upload-menu .button {
+    width: 52px;
+    gap: 4px;
+    justify-content: center;
   }
   .workspace {
     padding: 27px 18px;
@@ -1877,13 +1961,6 @@ button {
   }
   .selection-bar .text-button {
     font-size: 11px;
-  }
-  .workspace-footer {
-    padding: 14px 18px 22px;
-    font-size: 9px;
-  }
-  .workspace-footer span:last-child {
-    font-size: 9px;
   }
   .grid-view {
     grid-template-columns: repeat(2, minmax(0, 1fr));

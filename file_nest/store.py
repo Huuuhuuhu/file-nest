@@ -14,6 +14,11 @@ class Store:
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS users (
+              id TEXT PRIMARY KEY, username TEXT NOT NULL, username_key TEXT NOT NULL UNIQUE,
+              password TEXT NOT NULL, prefixed INTEGER NOT NULL DEFAULT 1,
+              avatar BLOB, updated REAL NOT NULL, created REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS sessions (
               id TEXT PRIMARY KEY, scope TEXT NOT NULL, engine_token TEXT NOT NULL,
               expires REAL NOT NULL
@@ -30,6 +35,10 @@ class Store:
               created REAL NOT NULL, expires REAL NOT NULL DEFAULT 0
             );
         """)
+        for table in ("sessions", "notes", "shares"):
+            if "user_id" not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT NOT NULL DEFAULT 'owner'")
+            self.db.execute(f"CREATE INDEX IF NOT EXISTS {table}_user ON {table}(user_id)")
         if __import__("os").name != "nt":
             path.chmod(0o600)
 
@@ -40,10 +49,10 @@ class Store:
     def all(self, query: str, args=()) -> list[dict]:
         return [dict(row) for row in self.db.execute(query, args).fetchall()]
 
-    def session(self, scope: str, engine_token: str = "", duration: int = 30 * 86400) -> str:
+    def session(self, scope: str, engine_token: str = "", duration: int = 30 * 86400, user_id: str = "owner") -> str:
         self.db.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
         value = secrets.token_urlsafe(32)
-        self.db.execute("INSERT INTO sessions VALUES (?,?,?,?)", (self.digest(value), scope, engine_token, time.time() + duration))
+        self.db.execute("INSERT INTO sessions (id,scope,engine_token,expires,user_id) VALUES (?,?,?,?,?)", (self.digest(value), scope, engine_token, time.time() + duration, user_id))
         return value
 
     @staticmethod

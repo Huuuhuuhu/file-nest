@@ -494,9 +494,10 @@ test('responsive navigation, no overflow, passwords keep case, logout', async ({
   if (browserName === 'webkit') await page.getByRole('button', { name: '打开导航' }).click()
   await page.getByRole('button', { name: '退出登录' }).click()
   await expect(page.getByLabel('访问密码', { exact: true })).toBeVisible()
+  await page.getByLabel('用户名', { exact: true }).fill('admin')
   await page.getByLabel('访问密码', { exact: true }).fill(PASSWORD.toLowerCase())
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText('密码不正确')
+  await expect(page.getByRole('alert')).toHaveText('用户名或密码不正确')
   expect(await page.getByLabel('访问密码', { exact: true }).getAttribute('autocapitalize')).toBe(
     'off',
   )
