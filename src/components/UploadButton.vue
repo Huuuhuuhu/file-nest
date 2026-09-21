@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { Upload, FolderClosed, Files, ChevronDown } from '@lucide/vue'
-defineProps<{ sidebar?: boolean }>()
 const emit = defineEmits<{ choose: [folder: boolean] }>()
 const menu = ref<HTMLDetailsElement>()
 function choose(folder: boolean) {
@@ -27,13 +26,15 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <details ref="menu" class="upload-menu" :class="{ 'sidebar-upload': sidebar }">
+  <details ref="menu" class="upload-menu">
     <summary class="button" role="button" aria-label="上传文件" aria-haspopup="true">
       <Upload :size="17" /><span>上传文件</span><ChevronDown :size="14" />
     </summary>
     <div class="upload-options">
-      <button type="button" @click="choose(false)"><Files :size="17" />选择文件</button
-      ><button type="button" @click="choose(true)"><FolderClosed :size="17" />选择文件夹</button>
+      <button type="button" @click="choose(false)"><Files :size="17" /><span>选择文件</span></button
+      ><button type="button" @click="choose(true)">
+        <FolderClosed :size="17" /><span>选择文件夹</span>
+      </button>
     </div>
   </details>
 </template>

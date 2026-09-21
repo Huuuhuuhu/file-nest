@@ -49,6 +49,7 @@ import AuthView from './components/AuthView.vue'
 import ProfileDialog from './components/ProfileDialog.vue'
 import UploadButton from './components/UploadButton.vue'
 import { droppedFiles } from './droppedFiles'
+import { useFileDrag, isInternalDrag } from './fileDrag'
 
 const publicId = location.pathname.match(/^\/s\/([^/]+)\/?$/)?.[1]
 type Tab = 'files' | 'texts' | 'shares' | 'transfers'
@@ -56,7 +57,7 @@ const tabs: { id: Tab; label: string; icon: any }[] = [
   { id: 'files', label: '全部文件', icon: FolderClosed },
   { id: 'texts', label: '我的文本', icon: FileText },
   { id: 'shares', label: '我的分享', icon: Link },
-  { id: 'transfers', label: '传输', icon: ArrowUpDown },
+  { id: 'transfers', label: '传输记录', icon: ArrowUpDown },
 ]
 const initialized = ref(true),
   authenticated = ref(false),
@@ -81,6 +82,28 @@ const files = ref<FileEntry[]>([]),
   notes = ref<NoteSummary[]>([]),
   shares = ref<Share[]>([]),
   selected = ref<Set<string>>(new Set())
+const {
+  target: dragTarget,
+  draggedPaths,
+  busy: movingFiles,
+  failure: moveFailure,
+  start: startFileDrag,
+  over: folderDragOver,
+  leave: folderDragLeave,
+  drop: dropIntoFolder,
+  reset: resetFileDrag,
+  retry: retryFileMove,
+} = useFileDrag({
+  files,
+  selected,
+  account: () => user.value?.id,
+  changed: filesRelocated,
+  done: (count) => notify(`已移动 ${count} 项`),
+})
+const fileCounts = computed(() => {
+  const folders = files.value.filter((file) => file.directory).length
+  return `${folders} 个文件夹 · ${files.value.length - folders} 个文件`
+})
 const fileInput = ref<HTMLInputElement>(),
   folderInput = ref<HTMLInputElement>(),
   searchInput = ref<HTMLInputElement>()
@@ -175,6 +198,7 @@ function parseLocation() {
   path.value = params.get('path') || ''
 }
 function navigate(next: Tab, folder = '') {
+  resetFileDrag()
   if (mobileNav.value) (document.activeElement as HTMLElement)?.blur()
   tab.value = next
   path.value = folder
@@ -245,6 +269,7 @@ async function logout() {
   }
 }
 function expired() {
+  resetFileDrag()
   resetUploads()
   mobileNav.value = false
   dragDepth.value = 0
@@ -423,6 +448,7 @@ async function drop(event: DragEvent) {
   if (
     !authenticated.value ||
     !event.dataTransfer ||
+    isInternalDrag(event) ||
     (event.target as HTMLElement).closest('dialog')
   )
     return
@@ -470,6 +496,7 @@ function keydown(e: KeyboardEvent) {
     !dialog.value &&
     !moveTarget.value &&
     !profileOpen.value &&
+    !moveFailure.value &&
     !document.querySelector('dialog[open]')
   ) {
     e.preventDefault()
@@ -556,7 +583,6 @@ onBeforeUnmount(() => {
       <a class="brand" href="/" @click.prevent="navigate('files')"
         ><span class="brand-mark"><Layers :size="24" /></span><span>File Nest</span></a
       >
-      <UploadButton sidebar @choose="chooseUpload" />
       <nav aria-label="主导航">
         <button
           v-for="item in tabs"
@@ -621,7 +647,16 @@ onBeforeUnmount(() => {
             <div>
               <h1>
                 {{ query ? '搜索结果' : path ? path.split('/').pop() : '全部文件'
-                }}<span class="count-pill">{{ files.length }}</span>
+                }}<span
+                  class="count-summary"
+                  tabindex="0"
+                  :aria-label="fileCounts"
+                  aria-describedby="file-count-tooltip"
+                  ><span class="count-pill">{{ files.length }}</span
+                  ><span id="file-count-tooltip" class="count-tooltip" role="tooltip">{{
+                    fileCounts
+                  }}</span></span
+                >
               </h1>
             </div>
             <div class="button-row heading-actions">
@@ -633,9 +668,24 @@ onBeforeUnmount(() => {
           </div>
           <div class="file-toolbar">
             <div class="breadcrumbs">
-              <button @click="navigate('files')"><Home :size="15" /><span>全部文件</span></button
+              <button
+                :class="{ 'drop-target': dragTarget === '' }"
+                @click="navigate('files')"
+                @dragenter="folderDragOver($event, '')"
+                @dragover="folderDragOver($event, '')"
+                @dragleave="folderDragLeave($event, '')"
+                @drop="dropIntoFolder($event, '')"
+              >
+                <Home :size="15" /><span>全部文件</span></button
               ><template v-for="crumb in breadcrumbs" :key="crumb.path"
-                ><ChevronRight :size="13" /><button @click="navigate('files', crumb.path)">
+                ><ChevronRight :size="13" /><button
+                  :class="{ 'drop-target': dragTarget === crumb.path }"
+                  @click="navigate('files', crumb.path)"
+                  @dragenter="folderDragOver($event, crumb.path)"
+                  @dragover="folderDragOver($event, crumb.path)"
+                  @dragleave="folderDragLeave($event, crumb.path)"
+                  @drop="dropIntoFolder($event, crumb.path)"
+                >
                   {{ crumb.name }}
                 </button></template
               >
@@ -662,7 +712,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
-          <div v-if="selected.size" class="selection-bar">
+          <div v-if="selected.size" class="selection-bar" :inert="movingFiles">
             <span>已选择 {{ selected.size }} 项</span
             ><button class="text-button" @click="downloadSelection">
               <Download :size="16" />下载</button
@@ -694,7 +744,13 @@ onBeforeUnmount(() => {
               {{ query ? '没有找到相关文件' : path ? '文件夹为空' : '暂无文件' }}
             </h2>
           </div>
-          <div v-else-if="files.length" class="file-container" :class="{ 'grid-view': grid }">
+          <div
+            v-else-if="files.length"
+            class="file-container"
+            :class="{ 'grid-view': grid }"
+            :aria-busy="movingFiles"
+            :inert="movingFiles"
+          >
             <div v-if="!grid" class="file-table-head">
               <input
                 type="checkbox"
@@ -722,7 +778,19 @@ onBeforeUnmount(() => {
               v-for="item in sortedFiles"
               :key="item.path"
               class="file-row"
-              :class="{ selected: selected.has(item.path), folder: item.directory }"
+              :class="{
+                selected: selected.has(item.path),
+                folder: item.directory,
+                'drop-target': dragTarget === item.path,
+                'drag-source': draggedPaths.has(item.path),
+              }"
+              :draggable="!movingFiles"
+              :data-file-path="item.path"
+              @dragstart="startFileDrag($event, item)"
+              @dragenter="item.directory && folderDragOver($event, item.path)"
+              @dragover="item.directory && folderDragOver($event, item.path)"
+              @dragleave="item.directory && folderDragLeave($event, item.path)"
+              @drop="item.directory && dropIntoFolder($event, item.path)"
             >
               <button
                 v-if="item.directory"
@@ -792,12 +860,6 @@ onBeforeUnmount(() => {
                 </details>
               </div>
             </article>
-          </div>
-          <div v-if="files.length" class="list-footnote">
-            <span
-              >{{ files.filter((f) => f.directory).length }} 个文件夹 ·
-              {{ files.filter((f) => !f.directory).length }} 个文件</span
-            ><span>拖入文件即可上传</span>
           </div>
         </template>
         <template v-else-if="tab === 'texts'">
@@ -931,6 +993,15 @@ onBeforeUnmount(() => {
       @close="profileOpen = false"
       @saved="profileSaved"
     />
+    <Modal v-if="moveFailure" title="移动未完成" :busy="movingFiles" @close="moveFailure = null">
+      <div class="form-body">
+        <p class="notice error" role="alert">{{ moveFailure.message }}</p>
+        <footer class="modal-footer">
+          <button class="button secondary" @click="moveFailure = null">关闭</button
+          ><button class="button" :disabled="movingFiles" @click="retryFileMove">重试</button>
+        </footer>
+      </div>
+    </Modal>
     <NoteEditor v-if="editorOpen" :note="editNote" @close="editorOpen = false" @saved="noteSaved" />
     <Modal v-if="viewNote" title="文本" wide @close="viewNote = null"
       ><div class="note-view-toolbar">

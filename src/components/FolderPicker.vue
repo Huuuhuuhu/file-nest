@@ -2,7 +2,8 @@
 import { ref, computed, onMounted } from 'vue'
 import { FolderClosed, Home, ChevronRight, LoaderCircle, MoveRight, Copy } from '@lucide/vue'
 import Modal from './Modal.vue'
-import { api, post } from '../api'
+import { api } from '../api'
+import { relocateFiles } from '../fileOperations'
 import type { FileEntry } from '../types'
 
 const props = defineProps<{ entries: FileEntry[]; initialPath: string; copy: boolean }>()
@@ -59,25 +60,7 @@ async function submit() {
   error.value = ''
   const completed: string[] = []
   try {
-    const destination = await api<{ items: FileEntry[] }>(
-      '/api/files?path=' + encodeURIComponent(path.value),
-    )
-    const names = new Set(destination.items.map((item) => item.name))
-    for (const item of pending.value) {
-      if (names.has(item.name))
-        throw new Error(`目标位置有重名内容“${item.name}”，请选择其他文件夹。`)
-      names.add(item.name)
-    }
-    while (pending.value.length) {
-      const item = pending.value[0]
-      await post('/api/files/move', {
-        from: item.path,
-        to: [path.value, item.name].filter(Boolean).join('/'),
-        copy: props.copy,
-      })
-      completed.push(item.path)
-      pending.value.shift()
-    }
+    await relocateFiles(pending.value, path.value, props.copy, (path) => completed.push(path))
     emit('done', props.entries.length)
   } catch (err: any) {
     const finished = props.entries.length - pending.value.length

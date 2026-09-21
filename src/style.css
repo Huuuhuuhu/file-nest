@@ -214,17 +214,11 @@ button {
 .sidebar .brand {
   padding: 0 7px;
 }
-.sidebar-upload {
-  margin: 34px 7px 30px;
-}
-.sidebar-upload > summary {
-  min-height: 44px;
-  justify-content: center;
-}
 .sidebar nav {
   display: flex;
   flex-direction: column;
   gap: 7px;
+  margin-top: 32px;
 }
 .sidebar nav > button {
   background: none;
@@ -259,7 +253,7 @@ button {
 }
 .account-row {
   border-top: 1px solid var(--line);
-  padding: 20px 2px;
+  padding: 16px 7px;
   display: flex;
   gap: 10px;
   align-items: center;
@@ -293,6 +287,7 @@ button {
 }
 .account-profile {
   display: flex;
+  justify-content: flex-start;
   gap: 10px;
   align-items: center;
   flex: 1;
@@ -354,6 +349,7 @@ button {
   margin: 16px auto 0;
 }
 .upload-menu {
+  --upload-inset: 16px;
   position: relative;
   flex-shrink: 0;
 }
@@ -367,10 +363,11 @@ button {
 }
 .upload-options {
   position: absolute;
-  right: 0;
+  left: 0;
   top: calc(100% + 6px);
-  min-width: 160px;
-  padding: 5px;
+  min-width: 100%;
+  width: max-content;
+  padding: 4px;
   border: 1px solid var(--line);
   background: var(--surfacePrimary);
   border-radius: 10px;
@@ -380,19 +377,17 @@ button {
 .upload-options button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 8px;
   width: 100%;
-  padding: 11px 12px;
+  padding: 11px calc(var(--upload-inset) - 5px);
   background: none;
   border-radius: 7px;
   white-space: nowrap;
 }
 .upload-options button:hover {
   background: var(--hover);
-}
-.sidebar-upload .upload-options {
-  left: 0;
-  right: 0;
 }
 .topbar {
   gap: 24px;
@@ -524,6 +519,44 @@ button {
   padding: 6px 8px;
   font-weight: 450;
 }
+.count-summary {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  cursor: default;
+  border-radius: 7px;
+}
+.count-summary:focus-visible {
+  outline: 3px solid #2587e85c;
+  outline-offset: 3px;
+}
+.count-tooltip {
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surfacePrimary);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 450;
+  letter-spacing: 0;
+  white-space: nowrap;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.count-summary:hover .count-tooltip,
+.count-summary:focus .count-tooltip {
+  visibility: visible;
+  opacity: 1;
+}
 .file-toolbar {
   display: flex;
   justify-content: space-between;
@@ -551,6 +584,12 @@ button {
 }
 .breadcrumbs button:last-child {
   color: var(--ink);
+}
+.breadcrumbs button.drop-target {
+  color: var(--primaryColor);
+  background: var(--blue-soft);
+  box-shadow: inset 0 0 0 1px var(--primaryColor);
+  border-radius: 5px;
 }
 .view-switch {
   display: flex;
@@ -606,6 +645,7 @@ button {
   border-bottom: 1px solid var(--line);
   position: relative;
   transition: background 0.12s;
+  user-select: none;
 }
 .file-row:last-child {
   border-bottom: 0;
@@ -771,13 +811,6 @@ button {
 .menu-panel button:hover {
   background: var(--hover);
 }
-.list-footnote {
-  display: flex;
-  justify-content: space-between;
-  margin: 17px 4px;
-  color: var(--muted);
-  font-size: 10px;
-}
 .selection-bar {
   display: flex;
   align-items: center;
@@ -818,6 +851,16 @@ button {
 .grid-view .file-row.selected {
   background: var(--blue-soft);
   border-color: #a8cdf1;
+}
+.file-container .file-row.drag-source {
+  opacity: 0.5;
+}
+.file-container .file-row.drop-target {
+  background: var(--blue-soft);
+  box-shadow: inset 0 0 0 2px var(--primaryColor);
+}
+.file-container[aria-busy='true'] {
+  cursor: progress;
 }
 .grid-view .file-row > input {
   position: absolute;
@@ -1799,6 +1842,10 @@ button {
     font-size: 12px;
     padding: 10px 12px;
   }
+  .upload-menu {
+    --upload-inset: 12px;
+    font-size: 12px;
+  }
   .file-identity {
     gap: 10px;
   }
@@ -1873,6 +1920,14 @@ button {
     width: 52px;
     gap: 4px;
     justify-content: center;
+  }
+  .upload-options {
+    left: auto;
+    right: 0;
+    min-width: 150px;
+  }
+  .upload-options button {
+    padding: 12px;
   }
   .workspace {
     padding: 27px 18px;
@@ -1950,9 +2005,6 @@ button {
   }
   .file-row .file-text {
     overflow: hidden;
-  }
-  .list-footnote {
-    font-size: 9px;
   }
   .selection-bar {
     gap: 13px;

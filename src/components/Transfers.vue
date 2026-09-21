@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import { UploadCloud, Pause, Play, X, RefreshCw, FolderOpen } from '@lucide/vue'
+import { ref, onBeforeUnmount } from 'vue'
+import { UploadCloud, Pause, Play, X, RefreshCw, FolderOpen, LoaderCircle } from '@lucide/vue'
 import FileIcon from './FileIcon.vue'
+import Modal from './Modal.vue'
+import { api, ApiError } from '../api'
+import type { FileEntry } from '../types'
+import type { UploadTask } from '../up2k'
 import {
   uploads,
   historyError,
@@ -11,6 +16,39 @@ import {
 } from '../up2k'
 import { getHumanReadableFilesize as size } from '../vendor/quantum/filesizes.js'
 const emit = defineEmits<{ choose: []; open: [path: string] }>()
+const opening = ref(''),
+  openError = ref('')
+let controller: AbortController | undefined
+async function openFolder(task: UploadTask) {
+  if (opening.value) return
+  const request = new AbortController()
+  controller = request
+  opening.value = task.id
+  openError.value = ''
+  try {
+    const result = await api<{ items: FileEntry[] }>(
+      '/api/files?path=' + encodeURIComponent(task.path),
+      { signal: request.signal },
+    )
+    if (request.signal.aborted) return
+    if (
+      !result.items.some(
+        (file) => !file.directory && file.name === task.name && file.size === task.size,
+      )
+    ) {
+      openError.value = '该文件可能已移动/已删除'
+      return
+    }
+    emit('open', task.path)
+  } catch (err: any) {
+    if (!request.signal.aborted && !(err instanceof ApiError && err.status === 401))
+      openError.value =
+        err instanceof ApiError && err.status === 404 ? '该文件可能已移动/已删除' : err.message
+  } finally {
+    opening.value = ''
+  }
+}
+onBeforeUnmount(() => controller?.abort())
 const labels: Record<string, string> = {
   queued: '等待上传',
   hashing: '校验文件',
@@ -24,7 +62,9 @@ const labels: Record<string, string> = {
 <template>
   <div class="section-heading">
     <div>
-      <h1>传输</h1>
+      <h1>
+        传输记录<span class="count-pill">{{ uploads.length }}</span>
+      </h1>
     </div>
     <button
       v-if="uploads.some((t) => t.stage === 'done')"
@@ -37,7 +77,7 @@ const labels: Record<string, string> = {
   <p v-if="historyError" class="notice warning" role="status">{{ historyError }}</p>
   <div v-if="!uploads.length" class="empty-state quiet">
     <span class="empty-icon"><UploadCloud :size="34" /></span>
-    <h2>暂无传输任务</h2>
+    <h2>暂无传输记录</h2>
   </div>
   <div v-else class="transfer-list">
     <article v-for="task in uploads" :key="task.id" class="transfer-item">
@@ -105,9 +145,13 @@ const labels: Record<string, string> = {
           v-if="task.stage === 'done'"
           class="icon-button"
           aria-label="打开所在文件夹"
-          @click="emit('open', task.path)"
+          :disabled="!!opening"
+          @click="openFolder(task)"
         >
-          <FolderOpen :size="18" /></button
+          <LoaderCircle v-if="opening === task.id" class="spin" :size="18" /><FolderOpen
+            v-else
+            :size="18"
+          /></button
         ><button
           class="icon-button"
           :aria-label="task.stage === 'done' ? '移除记录' : '取消上传'"
@@ -121,4 +165,12 @@ const labels: Record<string, string> = {
   <p v-if="uploads.some((t) => t.stage === 'reselect')" class="notice">
     浏览器刷新后需要重新选择原文件。已经传好的数据块会被自动识别，无须重传。
   </p>
+  <Modal v-if="openError" title="无法打开所在文件夹" @close="openError = ''"
+    ><div class="form-body">
+      <p class="notice error" role="alert">{{ openError }}</p>
+      <footer class="modal-footer">
+        <span /><button class="button" @click="openError = ''">知道了</button>
+      </footer>
+    </div></Modal
+  >
 </template>
