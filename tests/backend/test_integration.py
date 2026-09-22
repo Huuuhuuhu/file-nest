@@ -30,9 +30,11 @@ def client(tmp_path_factory):
         yield c
 
 
-def upload(c, name: str, content: bytes, folder=""):
+def upload(c, name: str, content: bytes, folder="", upload_id=None):
     hashes = [base64.urlsafe_b64encode(hashlib.sha512(content[i:i+1048576]).digest()[:33]).decode() for i in range(0, len(content), 1048576)]
     req = {"name": name, "size": len(content), "lmod": 1780000000, "hash": hashes}
+    if upload_id:
+        req["uploadId"] = upload_id
     url = "/engine/files/" + folder
     handshake = c.post(url, json=req)
     assert handshake.status_code == 200, handshake.text
@@ -46,6 +48,53 @@ def upload(c, name: str, content: bytes, folder=""):
     assert finish.status_code == 200, finish.text
     assert finish.json()["hash"] == []
     return state["name"]
+
+
+def test_distinct_uploads_keep_numbered_copies_and_retries_are_idempotent(client):
+    import uuid
+    content = b"same bytes should still create a separate named copy"
+    first, second, third = [str(uuid.uuid4()) for _ in range(3)]
+    assert upload(client, "copies.txt", content, upload_id=first) == "copies.txt"
+    assert upload(client, "copies.txt", content, upload_id=second) == "copies (1).txt"
+    assert upload(client, "copies (1).txt", content, upload_id=second) == "copies (1).txt"
+    assert upload(client, "copies.txt", b"different bytes", upload_id=third) == "copies (2).txt"
+    assert client.get('/engine/files/copies.txt?dl').content == content
+    assert client.get('/engine/files/copies (1).txt?dl').content == content
+    assert client.get('/engine/files/copies (2).txt?dl').content == b"different bytes"
+    assert len([i for i in client.get('/api/files').json()['items'] if i['name'].startswith('copies')]) == 3
+
+
+def test_upload_name_binding_survives_store_reopen_and_rejects_changed_content(client):
+    import uuid
+    from file_nest.store import Store
+    from file_nest.uploads import bind_target
+    task = str(uuid.uuid4())
+    content = b"resume me"
+    h = base64.urlsafe_b64encode(hashlib.sha512(content).digest()[:33]).decode()
+    payload = {'uploadId': task, 'name': 'pending.txt', 'size': len(content), 'lmod': 1780000000, 'hash': [h]}
+    state = client.post('/engine/files/', json=payload).json()
+    assert state['hash'] == [h]
+    reopened = Store(client.app.state.settings.data / 'state/app.db')
+    try:
+        retry = dict(payload)
+        assert bind_target(reopened, client.app.state.settings.data, 'owner', '', retry) == task
+        assert retry['name'] == 'pending.txt'
+    finally:
+        reopened.close()
+    changed = {**payload, 'size': 99}
+    assert client.post('/engine/files/', json=changed).status_code == 409
+    invalid = {**payload, 'uploadId': str(uuid.uuid4()), 'name': '../escape.txt'}
+    assert client.post('/engine/files/', json=invalid).status_code == 400
+    assert upload(client, 'pending.txt', content, upload_id=task) == 'pending.txt'
+
+
+def test_upload_cannot_request_replacing_existing_content(client):
+    upload(client, 'protected.txt', b'keep this')
+    h = base64.urlsafe_b64encode(hashlib.sha512(b'new').digest()[:33]).decode()
+    r = client.post('/engine/files/', json={'name':'protected.txt', 'size':3, 'lmod':1780000000, 'hash':[h], 'replace':True})
+    assert r.status_code == 200
+    assert r.json()['name'] != 'protected.txt'
+    assert client.get('/engine/files/protected.txt?dl').content == b'keep this'
 
 
 def test_auth_password_case_and_session(client):

@@ -14,6 +14,12 @@ class Store:
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS upload_targets (
+              user_id TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL,
+              original_name TEXT NOT NULL, name TEXT NOT NULL, fingerprint TEXT NOT NULL,
+              completed INTEGER NOT NULL DEFAULT 0, updated REAL NOT NULL,
+              PRIMARY KEY (user_id, id)
+            );
             CREATE TABLE IF NOT EXISTS users (
               id TEXT PRIMARY KEY, username TEXT NOT NULL, username_key TEXT NOT NULL UNIQUE,
               password TEXT NOT NULL, prefixed INTEGER NOT NULL DEFAULT 1,

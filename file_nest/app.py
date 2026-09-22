@@ -29,6 +29,7 @@ from .accounts import username, avatar, profile
 from .store import Store
 from .texts import ASSET, present_note, sanitize_html
 from .storage import account_root, quota_error, snapshot
+from .uploads import bind_target
 
 COOKIE = "fn_session"
 MAX_JSON = 20 * 1024 * 1024
@@ -392,6 +393,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         url = engine_path(path, trailing, session["user_id"])
         if request.method == "POST" and request.headers.get("content-type", "").split(";")[0] == "application/json":
             payload = await body(request, 512 * 1024)
+            # An upload never opts into replacing existing content.
+            payload.pop("replace", None)
+            upload_id = bind_target(store, settings.data, session["user_id"], path, payload)
             if isinstance(payload.get("size"), int) and payload.get("size", 0) >= 0:
                 user = store.one("SELECT storage_limit FROM users WHERE id=?", (session["user_id"],))
                 limit = int(user["storage_limit"] if user else 0)
@@ -415,6 +419,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
                     break
                 await asyncio.sleep(0.15)
             result = checked(response).json()
+            if upload_id:
+                store.db.execute("UPDATE upload_targets SET name=?,completed=?,updated=? WHERE user_id=? AND id=?",
+                                 (result["name"], int(not result.get("hash")), time.time(), session["user_id"], upload_id))
             if isinstance(payload.get("size"), int) and not result.get("hash"):
                 quota_reservations.pop((session["user_id"], path, str(payload.get("name", "")), payload["size"]), None)
             prefix = "/" + volume(session["user_id"]) + "/"

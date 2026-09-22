@@ -52,7 +52,9 @@ onBeforeUnmount(() => controller?.abort())
 const labels: Record<string, string> = {
   queued: '等待上传',
   hashing: '校验文件',
+  preparing: '准备上传',
   uploading: '正在上传',
+  verifying: '确认完成',
   paused: '已暂停',
   error: '上传失败',
   done: '上传完成',
@@ -121,7 +123,7 @@ const labels: Record<string, string> = {
       </div>
       <div class="button-row">
         <button
-          v-if="['queued', 'hashing', 'uploading'].includes(task.stage)"
+          v-if="['queued', 'hashing', 'preparing', 'uploading', 'verifying'].includes(task.stage)"
           class="icon-button"
           aria-label="暂停上传"
           @click="pauseUpload(task)"

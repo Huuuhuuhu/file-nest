@@ -26,7 +26,16 @@ export async function chunkHash(bytes: ArrayBuffer): Promise<string> {
     .replace(/\//g, '_')
     .replace(/=+$/, '')
 }
-type Stage = 'queued' | 'hashing' | 'uploading' | 'paused' | 'error' | 'done' | 'reselect'
+type Stage =
+  | 'queued'
+  | 'hashing'
+  | 'preparing'
+  | 'uploading'
+  | 'verifying'
+  | 'paused'
+  | 'error'
+  | 'done'
+  | 'reselect'
 export interface UploadTask {
   id: string
   name: string
@@ -229,10 +238,10 @@ async function transfer(task: UploadTask, signal: AbortSignal) {
     hashes.push(await chunkHash(await file.slice(offset, offset + size).arrayBuffer()))
     task.hashed = Math.min(offset + size, file.size)
   }
+  task.stage = 'preparing'
   await ensureDirectory(task.path, signal)
   abortCheck(signal)
   let url = '/engine/files/' + encodePath(task.path) + (task.path ? '/' : '')
-  task.stage = 'uploading'
   const startedAt = performance.now()
   let sent = 0
   const indexes = new Map(hashes.map((hash, index) => [hash, index]))
@@ -243,6 +252,7 @@ async function transfer(task: UploadTask, signal: AbortSignal) {
           method: 'POST',
           signal,
           body: JSON.stringify({
+            uploadId: task.id,
             name: task.name,
             size: file.size,
             lmod: file.lastModified / 1000,
@@ -283,6 +293,7 @@ async function transfer(task: UploadTask, signal: AbortSignal) {
       return
     }
     for (const hash of missing) {
+      task.stage = 'uploading'
       abortCheck(signal)
       const index = indexes.get(hash)
       if (index === undefined) throw new Error('服务端请求了不属于此文件的数据块')
@@ -307,6 +318,8 @@ async function transfer(task: UploadTask, signal: AbortSignal) {
       )
     }
     // Verify with the original hash list after every round; success is never inferred from bytes sent.
+    task.stage = 'verifying'
+    task.speed = 0
   }
   throw new Error('服务端仍有未确认的数据块，请重试续传')
 }

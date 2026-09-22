@@ -22,6 +22,42 @@ test.beforeEach(async ({ page, context }) => {
   await expect(page.locator('.app-shell')).toBeVisible()
 })
 
+test('duplicate uploads retain numbered copies and show handshake preparation', async ({
+  page,
+  browserName,
+}) => {
+  const stem = `duplicate-${browserName}-${Date.now()}`
+  const file = {
+    name: `${stem}.txt`,
+    mimeType: 'text/plain',
+    buffer: Buffer.from('repeat the same content'),
+  }
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let held = false
+  await page.route('**/engine/files/**', async (route) => {
+    if (!held && route.request().headers()['content-type']?.includes('application/json')) {
+      held = true
+      await gate
+    }
+    await route.continue()
+  })
+  await page.getByLabel('上传文件选择器').setInputFiles(file)
+  const first = page.locator('.transfer-item').filter({ hasText: `${stem}.txt` })
+  await expect(first).toContainText('准备上传')
+  release()
+  await expect(first).toContainText('上传完成')
+  await first.getByRole('button', { name: '打开所在文件夹' }).click()
+  await page.getByLabel('上传文件选择器').setInputFiles(file)
+  const second = page.locator('.transfer-item').filter({ hasText: `${stem} (1).txt` })
+  await expect(second).toContainText('上传完成')
+  await second.getByRole('button', { name: '打开所在文件夹' }).click()
+  await expect(page.getByRole('button', { name: `${stem}.txt`, exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: `${stem} (1).txt`, exact: true })).toBeVisible()
+})
+
 test('uploads, pauses, resumes, downloads, and shares through the real engine', async ({
   page,
   browserName,
