@@ -221,9 +221,10 @@ button {
   margin-top: 32px;
 }
 .sidebar nav > button {
+  position: relative;
   background: none;
   display: flex;
-  justify-content: flex-start;
+  justify-content: center;
   gap: 13px;
   padding: 13px 17px;
   width: 100%;
@@ -240,7 +241,10 @@ button {
   font-weight: 600;
 }
 .nav-badge {
-  margin-left: auto;
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
   border-radius: 6px;
   padding: 1px 6px;
   background: var(--primaryColor);

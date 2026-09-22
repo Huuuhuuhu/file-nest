@@ -111,6 +111,8 @@ test('storage dashboard circular distribution remains readable across capacity s
   const dashboard = page.getByRole('button', { name: '打开存储空间', exact: true })
   await expect(dashboard).toContainText('6.0 GB')
   await expect(dashboard).toContainText('上限 10.0 GB')
+  if (browserName === 'webkit')
+    await expect(page.locator('.sidebar')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)')
   await page.screenshot({ path: testInfo.outputPath('storage-sidebar.png') })
   await dashboard.click()
   const dialog = page.getByRole('dialog', { name: '存储空间' })
