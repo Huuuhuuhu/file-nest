@@ -221,10 +221,9 @@ button {
   margin-top: 32px;
 }
 .sidebar nav > button {
-  position: relative;
   background: none;
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 13px;
   padding: 13px 17px;
   width: 100%;
@@ -241,10 +240,7 @@ button {
   font-weight: 600;
 }
 .nav-badge {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
+  margin-left: auto;
   border-radius: 6px;
   padding: 1px 6px;
   background: var(--primaryColor);
@@ -259,7 +255,8 @@ button {
   display: block;
   width: 148px;
   max-width: 100%;
-  margin: 0 auto 20px;
+  /* Align the circle with the navigation's icon + four-character label. */
+  margin: 0 0 20px calc(17px + (20px + 13px + 4em) / 2 - 74px);
   padding: 0;
   border: 0;
   border-radius: 50%;
