@@ -59,3 +59,7 @@
 - 图表数据继续复用现有统计接口；不添加虚构目录层级。测试通过隔离环境的接口夹具生成代表性文件分布，不修改日常账号与文件。
 
 - 拖选已用真实 Playwright mouse.down/move/up 在旧版本复现；click 会落到 dialog，单靠 target 检查会误关。共用组件现在核对按下起点与点击落点均在弹窗边界外，并在 pointercancel 时清除起点；Esc、关闭按钮与 busy 保护沿用。
+
+## 侧栏布局参考
+- 用户最终选择恢复圆盘居中，保留原导航左对齐。此前按菜单内容中心强制左移圆盘造成不平衡，应将两者作为独立分组判断视觉布局。
+- 参考 Material 导航 keyline（https://m1.material.io/patterns/navigation-drawer.html）与 Carbon 仪表盘层级/留白（https://carbondesignsystem.com/data-visualization/dashboards/）。这是结合当前界面的设计判断，规范没有要求侧栏圆盘必须与菜单文字共用中线。
