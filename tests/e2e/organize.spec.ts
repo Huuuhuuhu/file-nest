@@ -50,6 +50,61 @@ test.beforeEach(async ({ page, context }) => {
   await expect(page.locator('.app-shell')).toBeVisible()
 })
 
+test('storage dashboard circular distribution remains readable across capacity states', async ({
+  page,
+  browserName,
+}, testInfo) => {
+  const GB = 1024 ** 3
+  const storage = {
+    used: 6 * GB,
+    files: 42,
+    quota: 10 * GB,
+    unlimited: false,
+    breakdown: [
+      { key: 'image', label: '图片', bytes: 2.5 * GB, files: 24 },
+      { key: 'video', label: '视频', bytes: 2 * GB, files: 3 },
+      { key: 'archive', label: '压缩包', bytes: GB, files: 4 },
+      { key: 'document', label: '文档', bytes: 0.5 * GB, files: 11 },
+    ],
+    disk: { total: 256 * GB, used: 96 * GB, free: 160 * GB, simulated: false },
+  }
+  await page.route('**/api/storage', (route) => route.fulfill({ json: storage }))
+  await page.reload()
+  if (browserName === 'webkit') await page.getByRole('button', { name: '打开导航' }).click()
+  const dashboard = page.getByRole('button', { name: '打开存储空间', exact: true })
+  await expect(dashboard).toContainText('6.0 GB / 10.0 GB')
+  await page.screenshot({ path: testInfo.outputPath('storage-sidebar.png') })
+  await dashboard.click()
+  const dialog = page.getByRole('dialog', { name: '存储空间' })
+  await expect(dialog.getByRole('img', { name: /已使用 6.0 GB.*剩余 4.0 GB/ })).toBeVisible()
+  await expect(dialog.locator('.storage-type').filter({ hasText: '图片' })).toContainText('25.0%')
+  await expect(dialog.locator('.storage-remaining')).toContainText('40.0%')
+  await page.screenshot({ path: testInfo.outputPath('storage-detail.png') })
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'dark'
+  })
+  await page.screenshot({ path: testInfo.outputPath('storage-dark.png') })
+  if (browserName === 'webkit') {
+    await page.setViewportSize({ width: 320, height: 740 })
+    expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBeTruthy()
+    await page.screenshot({ path: testInfo.outputPath('storage-narrow.png') })
+  }
+  await dialog.getByText('关闭', { exact: true }).click()
+  storage.quota = 0
+  storage.unlimited = true
+  await dashboard.click()
+  await expect(dialog).toContainText('上限 不限额')
+  await expect(dialog.locator('.storage-remaining')).toHaveCount(0)
+  await expect(dialog.locator('.storage-type').filter({ hasText: '图片' })).toContainText('41.7%')
+  await dialog.getByText('关闭', { exact: true }).click()
+  storage.quota = 4 * GB
+  storage.unlimited = false
+  await dashboard.click()
+  await expect(dialog).toContainText('150.0% 已用')
+  await expect(dialog).toContainText('已超出上限 2.0 GB')
+  await expect(dialog.locator('.storage-remaining')).toContainText('0.0 bytes')
+})
+
 async function post(page: Page, endpoint: string, data: unknown) {
   const response = await page.request.post('/api/files/' + endpoint, { headers, data })
   expect(response.ok(), await response.text()).toBeTruthy()
