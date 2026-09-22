@@ -32,7 +32,6 @@ test('storage dashboard shows file-only usage, disk status and editable quota', 
   await expect(dialog).toContainText('文件类型')
   await expect(dialog).toContainText('服务器磁盘')
   await expect(dialog).toContainText('可用')
-  await expect(dialog.getByText('只统计文件内容，不包含文本、分享和传输记录。')).toBeVisible()
   const input = dialog.getByLabel('存储上限（GB，0 表示不限额）', { exact: false })
   await input.fill('1')
   await dialog.getByRole('button', { name: '保存上限', exact: true }).click()
@@ -48,6 +47,44 @@ test.beforeEach(async ({ page, context }) => {
   await context.addCookies(cookies)
   await page.goto('/')
   await expect(page.locator('.app-shell')).toBeVisible()
+})
+
+test('modal stays open when selecting input text and releasing outside', async ({
+  page,
+  browserName,
+}) => {
+  if (browserName === 'webkit') await page.getByRole('button', { name: '打开导航' }).click()
+  const dashboard = page.getByRole('button', { name: '打开存储空间', exact: true })
+  await dashboard.click()
+  const dialog = page.getByRole('dialog', { name: '存储空间' })
+  const input = dialog.getByLabel('存储上限（GB，0 表示不限额）', { exact: false })
+  await input.fill('12345')
+  await input.scrollIntoViewIfNeeded()
+  const inputBox = (await input.boundingBox())!
+  const dialogBox = (await dialog.boundingBox())!
+  const inside = { x: inputBox.x + 45, y: inputBox.y + inputBox.height / 2 }
+  const outside = { x: dialogBox.x - 8, y: inside.y }
+  await page.mouse.move(inside.x, inside.y)
+  await page.mouse.down()
+  await page.mouse.move(outside.x, outside.y, { steps: 12 })
+  await page.mouse.up()
+  await expect(dialog).toBeVisible({ timeout: 1500 })
+  await expect(input).toHaveValue('12345')
+
+  // A drag that starts outside and ends inside is not a backdrop click either.
+  await page.mouse.down()
+  await page.mouse.move(inside.x, inside.y, { steps: 12 })
+  await page.mouse.up()
+  await expect(dialog).toBeVisible()
+  await page.mouse.click(outside.x, outside.y)
+  await expect(dialog).toHaveCount(0)
+
+  await dashboard.click()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await dashboard.click()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).first().click()
+  await expect(dialog).toHaveCount(0)
 })
 
 test('storage dashboard circular distribution remains readable across capacity states', async ({
@@ -72,7 +109,8 @@ test('storage dashboard circular distribution remains readable across capacity s
   await page.reload()
   if (browserName === 'webkit') await page.getByRole('button', { name: '打开导航' }).click()
   const dashboard = page.getByRole('button', { name: '打开存储空间', exact: true })
-  await expect(dashboard).toContainText('6.0 GB / 10.0 GB')
+  await expect(dashboard).toContainText('6.0 GB')
+  await expect(dashboard).toContainText('上限 10.0 GB')
   await page.screenshot({ path: testInfo.outputPath('storage-sidebar.png') })
   await dashboard.click()
   const dialog = page.getByRole('dialog', { name: '存储空间' })

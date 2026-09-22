@@ -8,6 +8,7 @@ const props = withDefaults(defineProps<{ title: string; wide?: boolean; busy?: b
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement>()
 let previous: HTMLElement | null = null
+let backdropPress = false
 onMounted(() => {
   previous = document.activeElement as HTMLElement
   dialog.value?.showModal()
@@ -20,6 +21,25 @@ onBeforeUnmount(() => {
 function close() {
   if (!props.busy) emit('close')
 }
+function isBackdrop(event: MouseEvent) {
+  if (!dialog.value || event.target !== dialog.value) return false
+  const bounds = dialog.value.getBoundingClientRect()
+  return (
+    event.clientX < bounds.left ||
+    event.clientX >= bounds.right ||
+    event.clientY < bounds.top ||
+    event.clientY >= bounds.bottom
+  )
+}
+function startPointer(event: PointerEvent) {
+  backdropPress = event.isPrimary && event.button === 0 && isBackdrop(event)
+}
+function backdropClick(event: MouseEvent) {
+  // Dragging from an input to the backdrop can also produce a click on dialog.
+  const dismiss = backdropPress && event.button === 0 && isBackdrop(event)
+  backdropPress = false
+  if (dismiss) close()
+}
 </script>
 <template>
   <dialog
@@ -28,11 +48,9 @@ function close() {
     :class="{ 'modal-wide': wide }"
     aria-labelledby="dialog-title"
     @cancel.prevent="close"
-    @click="
-      (e) => {
-        if (e.target === dialog) close()
-      }
-    "
+    @pointerdown.capture="startPointer"
+    @pointercancel="backdropPress = false"
+    @click="backdropClick"
   >
     <header class="modal-header">
       <h2 id="dialog-title">{{ title }}</h2>

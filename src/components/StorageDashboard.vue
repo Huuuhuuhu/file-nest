@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { HardDrive, LoaderCircle, Settings2 } from '@lucide/vue'
+import { LoaderCircle } from '@lucide/vue'
 import Modal from './Modal.vue'
 import StorageRing from './StorageRing.vue'
 import { api } from '../api'
@@ -80,14 +80,11 @@ async function save() {
 <template>
   <button class="storage-dashboard" aria-label="打开存储空间" @click="emit('open')">
     <StorageRing :items="chartItems" :total="chartTotal" :label="chartLabel">
-      <HardDrive :size="16" />
+      <span>文件存储</span>
+      <strong v-if="summary">{{ size(summary.used).replace(' bytes', ' B') }}</strong>
+      <small v-if="loading">读取中…</small>
+      <small v-else-if="summary">{{ summary.unlimited ? '不限额' : `上限 ${displayLimit}` }}</small>
     </StorageRing>
-    <span class="storage-dashboard-copy">
-      <strong>文件存储</strong>
-      <span v-if="loading">读取中…</span>
-      <span v-else-if="summary">{{ size(summary.used) }} / {{ displayLimit }}</span>
-    </span>
-    <Settings2 :size="14" class="storage-dashboard-action" />
   </button>
   <Modal v-if="open" title="存储空间" wide :busy="saving" @close="emit('close')">
     <div v-if="summary" class="storage-details">
@@ -162,7 +159,6 @@ async function save() {
             step="0.1"
             inputmode="decimal"
         /></label>
-        <p class="muted fineprint">只统计文件内容，不包含文本、分享和传输记录。</p>
         <p v-if="error" class="notice error" role="alert">{{ error }}</p>
         <footer class="modal-footer">
           <span />
