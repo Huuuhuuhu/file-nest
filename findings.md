@@ -63,3 +63,8 @@
 ## 侧栏布局参考
 - 用户最终选择恢复圆盘居中，保留原导航左对齐。此前按菜单内容中心强制左移圆盘造成不平衡，应将两者作为独立分组判断视觉布局。
 - 参考 Material 导航 keyline（https://m1.material.io/patterns/navigation-drawer.html）与 Carbon 仪表盘层级/留白（https://carbondesignsystem.com/data-visualization/dashboards/）。这是结合当前界面的设计判断，规范没有要求侧栏圆盘必须与菜单文字共用中线。
+
+## 生产部署适配
+- 前端本地构建，服务器运行 Python 3.12 和锁定依赖，无 Docker 或 Node 运行服务。
+- 初始化 identity 的随机 salt/controller 足以启用已有注册流程，不需要创建预设用户；已通过真实 HTTPS 注册验证。认证材料仅存在服务器私有数据目录。
+- 专用账号读取 root 管理的代码，使用目录遍历 ACL；数据目录独立可写。运行身份、代码写保护与 root SSH 文件不可读已核实。
