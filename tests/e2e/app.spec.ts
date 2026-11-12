@@ -126,6 +126,46 @@ test('uploads, pauses, resumes, downloads, and shares through the real engine', 
   ).toEqual(contents)
 })
 
+test('Chinese TXT downloads keep their type and name on private and public pages', async ({
+  page,
+  browserName,
+}) => {
+  const name = `小说 100% ${browserName}-${Date.now()}.txt`
+  const contents = Buffer.from('第一章\r\n保持原始正文和换行。\n', 'utf8')
+  await page
+    .getByLabel('上传文件选择器')
+    .setInputFiles({ name, mimeType: 'text/plain', buffer: contents })
+  const task = page.locator('.transfer-item').filter({ hasText: name })
+  await expect(task).toContainText('上传完成')
+  await task.getByRole('button', { name: '打开所在文件夹' }).click()
+  const row = page.locator('.file-row').filter({ hasText: name })
+  const response = await page.request.get('/engine/files/' + encodeURIComponent(name) + '?dl')
+  expect(response.headers()['content-type']).toBe('text/plain')
+  expect(await response.body()).toEqual(contents)
+  const privateDownload = page.waitForEvent('download')
+  await row.getByRole('button', { name: '下载 ' + name, exact: true }).click()
+  expect((await privateDownload).suggestedFilename()).toBe(name)
+  await row.getByRole('button', { name: '分享 ' + name, exact: true }).click()
+  await page.getByRole('button', { name: '创建分享链接' }).click()
+  const link = await page.getByLabel('分享链接', { exact: true }).inputValue()
+  const direct = await page.getByLabel('直接下载链接').inputValue()
+  const anonymous = await page.context().browser()!.newContext()
+  try {
+    const shared = await anonymous.request.get(direct)
+    expect(shared.headers()['content-type']).toBe('text/plain')
+    expect(shared.headers()['x-content-type-options']).toBe('nosniff')
+    expect(await shared.body()).toEqual(contents)
+    const publicPage = await anonymous.newPage()
+    await publicPage.goto(link)
+    await expect(publicPage.getByRole('heading', { name, exact: true })).toBeVisible()
+    const publicDownload = publicPage.waitForEvent('download')
+    await publicPage.getByRole('button', { name, exact: true }).click()
+    expect((await publicDownload).suggestedFilename()).toBe(name)
+  } finally {
+    await anonymous.close()
+  }
+})
+
 test('literal Markdown and rich HTML survive save/reopen; images stay private', async ({
   page,
   browserName,

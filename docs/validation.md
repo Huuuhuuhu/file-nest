@@ -1,5 +1,18 @@
 # 验证记录
 
+## 2026-11-12：Android Readest 电子书下载兼容
+
+修复下载网关把所有文件声明为通用二进制的问题。TXT、EPUB、PDF、MOBI、AZW3 使用明确的 MIME 映射，ZIP 文件和目录打包使用 `application/zip`，其他格式继续使用 `application/octet-stream`。鉴权、附件下载、`nosniff` 和流式字节传输沿用原实现；TXT 不转码、不假定字符编码。
+
+- 修改前，新增测试在真实 Copyparty 链路复现 TXT 的 `Content-Type` 为 `application/octet-stream`；修改后后端全量 **39 项通过**，其中 **13 项新增下载回归**。
+- 同时验证登录下载和匿名分享直链的 MIME、中文/ASCII/空格/百分号/大写后缀文件名、GET/HEAD/Range、一致的原始字节、未知格式和 HTML/SVG 附件、目录名以 `.txt` 结尾时仍下载 ZIP、分享密码、过期及撤销。现有账号隔离和上传续传测试继续通过。
+- 前端单元测试 **19 项通过**。Chrome 和移动尺寸 WebKit 的上传/暂停/续传/分享原场景及新增中文 TXT 私有/公开页面下载，共 **4 个相关场景通过**；验证实际浏览器下载事件及完整中文文件名。新增测试初次在移动端误定位到隐藏的“下载”文字，改为点击两种尺寸都可见的文件名后，两种浏览器复测通过。
+- TypeScript 检查、生产构建、修改过的 TypeScript 格式检查及 `git diff --check` 通过。
+
+文件名策略保留 UTF-8 `filename*` 与 URL 中的原名，继续避免旧 WebKit 选择 Copyparty 的下划线 ASCII 回退名称。[Android 10 的 URLUtil 源码](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-10.0.0_r1/core/java/android/webkit/URLUtil.java)表明：不识别此参数时会从解码后的 URL 取名，再按 MIME 检查后缀。新增测试对这条 TXT/BIN 分支建模，旧响应得到 `.bin`，新响应保留 `.txt`。[Readest 下载代码](https://github.com/readest/readest/blob/main/apps/readest-app/src-tauri/plugins/tauri-plugin-native-bridge/android/src/main/java/WebBrowserController.kt)使用该系统方法；AZW3 的 MIME 依据 [IANA 登记](https://www.iana.org/assignments/media-types/application/vnd.amazon.mobi8-ebook)。
+
+**本轮未操作真实小米电视，也未运行 Android Readest 真机导入测试**；Android 行为模型与桌面/移动尺寸浏览器回归不替代真机验证。以下为历史验证记录，保留其原始时间及范围。
+
 验证时间：2026-09-21。本地环境：Windows、Python 3.14.2、Node.js 24.13.0。
 
 ## 自动化范围

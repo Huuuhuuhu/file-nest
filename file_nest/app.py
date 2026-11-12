@@ -10,7 +10,7 @@ import shutil
 import sqlite3
 import time
 from contextlib import asynccontextmanager
-from pathlib import Path
+from pathlib import PurePosixPath
 from urllib.parse import quote, unquote
 
 import httpx
@@ -33,6 +33,16 @@ from .uploads import bind_target
 
 COOKIE = "fn_session"
 MAX_JSON = 20 * 1024 * 1024
+# Use stable ebook types across Windows/Linux instead of OS MIME registries.
+# Do not claim a TXT encoding: downloads preserve the uploaded bytes verbatim.
+DOWNLOAD_TYPES = {
+    ".txt": "text/plain",
+    ".epub": "application/epub+zip",
+    ".pdf": "application/pdf",
+    ".mobi": "application/x-mobipocket-ebook",
+    ".azw3": "application/vnd.amazon.mobi8-ebook",
+    ".zip": "application/zip",
+}
 
 
 async def body(request: Request, limit: int = MAX_JSON) -> dict:
@@ -343,12 +353,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
             raise HTTPException(response.status_code, "传输失败，内容可能已失效或没有访问权限")
         outgoing = {k: v for k, v in response.headers.items() if k.lower() in {"content-type", "content-length", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified"}}
         if download:
-            outgoing["content-type"] = "application/octet-stream"
+            path, _, query = upstream.partition("?")
+            suffix = PurePosixPath(unquote(path)).suffix.lower()
+            outgoing["content-type"] = "application/zip" if query == "zip" else DOWNLOAD_TYPES.get(suffix, "application/octet-stream")
             if "content-disposition" not in outgoing:
                 outgoing["content-disposition"] = "attachment"
             elif "?zip" not in upstream:
                 # Keep the RFC 5987 UTF-8 name. Older WebKit ports otherwise choose
                 # Copyparty's lossy ASCII fallback instead of the Unicode URL name.
+                # Legacy Android ignores filename* and uses that same URL name;
+                # the matching MIME above prevents its TXT -> BIN substitution.
                 extended = re.search(r"filename\*=([^;]+)", outgoing["content-disposition"], re.I)
                 if extended:
                     outgoing["content-disposition"] = "attachment; filename*=" + extended[1]

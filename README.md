@@ -86,6 +86,8 @@ file-nest/
 
 **分享**是可撤销的链接。文本分享展示当前保存的内容；修改文本会反映到分享页，删除文本会使分享失效。文件分享由 Copyparty 的原生权限执行，网关再次校验有效期和分享密码。链接只开放所选文件或目录；共享整个目录会包含目录的后续变化。
 
+**电子书下载**：登录后的文件下载和公开分享直链使用同一套响应头。TXT、EPUB、PDF、MOBI、AZW3 分别返回 `text/plain`、`application/epub+zip`、`application/pdf`、`application/x-mobipocket-ebook`、`application/vnd.amazon.mobi8-ebook`；ZIP 文件和打包下载返回 `application/zip`，其他格式沿用 `application/octet-stream`。文件始终以附件下载并保留 `nosniff`，内容不会转码，也不会把未知编码的 TXT 声明成 UTF-8。中文原名保留在 `filename*` 和下载 URL 中；不识别 `filename*` 的旧 Android 可从 URL 取名，匹配的 MIME 避免 TXT 被改名为 BIN。Readest 内可登录后下载，也可打开无密码的分享直链；带密码的分享仍须先在分享页解锁。
+
 ## 部署到服务器时
 
 可按 `server-port-deploy` 技能将代码放在部署账号的 `~/apps/file-nest/`，使用专用非 root 账号运行服务，持久化数据单独存放在 `/var/lib/file-nest/`。代码和服务配置由部署账号管理，应用账号只需读取代码、写入自己的数据目录。
