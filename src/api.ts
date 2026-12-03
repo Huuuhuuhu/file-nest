@@ -41,7 +41,7 @@ export function post<T = any>(path: string, data: unknown = {}): Promise<T> {
 export const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/')
 export function fileURL(
   path: string,
-  mode: 'dl' | 'zip' | 'play' | 'preview' = 'dl',
+  mode: 'dl' | 'zip' | 'play' | 'preview' | 'subtitles' = 'dl',
   shareId?: string,
 ) {
   const base = shareId ? '/shared/' + encodeURIComponent(shareId) + '/' : '/engine/files/'

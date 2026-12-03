@@ -32,6 +32,7 @@ from .accounts import username, avatar, profile
 from .store import Store
 from .texts import ASSET, excerpt_html, present_note, sanitize_html
 from .storage import account_root, quota_error, StorageCache
+from .subtitles import Subtitles
 from .uploads import bind_target
 
 COOKIE = "fn_session"
@@ -182,6 +183,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     attempts: dict[str, list[float]] = {}
     archive_tickets: dict[str, dict] = {}
     storage_cache = StorageCache(settings.data, store)
+    subtitles = Subtitles()
     locks = WeakValueDictionary()
 
     def lock(key):
@@ -470,6 +472,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
             raise HTTPException(415, "此文件不支持在线播放")
         if not stat.S_ISREG(info.st_mode):
             raise HTTPException(404, "请选择一个文件")
+        if "subtitles" in request.query_params:
+            return await subtitles.response(full, info, request.query_params["subtitles"])
         headers = {"Content-Type": MEDIA_TYPES[suffix] if playback else DOWNLOAD_TYPES.get(suffix, "application/octet-stream"),
                    "Content-Disposition": "inline" if playback else "attachment; filename*=UTF-8''" + quote(PurePosixPath(path).name, safe="")}
         if playback:
@@ -870,6 +874,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
             mapped = mapped_share_path(share, path)
             if mapped is not None:
                 return await direct(request, share["user_id"], mapped)
+        if "subtitles" in request.query_params:
+            raise HTTPException(404, "分享中没有此字幕")
         if "preview" in request.query_params:
             # Authorize an ambiguous mapping via the share listing and native file route.
             parent = path.rpartition("/")[0]

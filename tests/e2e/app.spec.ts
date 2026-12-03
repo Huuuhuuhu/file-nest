@@ -1,6 +1,7 @@
 import { test, expect, type BrowserContext, type Locator } from '@playwright/test'
 import { randomFillSync } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 const PASSWORD = 'Browser-Test_Aa:9m-Qz'
 const headers = { 'X-File-Nest': '1' }
 let loginCookies: Awaited<ReturnType<BrowserContext['cookies']>> = []
@@ -39,6 +40,68 @@ async function checkSampleVideo(dialog: Locator, browserName: string) {
   expect(await video.evaluate((v: HTMLVideoElement) => v.duration)).toBe(4)
   return true
 }
+
+test('shows embedded Chinese subtitles by default and keeps cues in sync after seeking', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(
+    ['ffprobe', 'ffmpeg'].some(
+      (tool) => spawnSync(tool, ['-version'], { stdio: 'ignore' }).status !== 0,
+    ),
+    'Requires the optional Matroska subtitle tools',
+  )
+  const name = `字幕 #${browserName}-${Date.now()}.mkv`
+  const requests: string[] = []
+  page.on('request', (req) => {
+    const query = new URL(req.url()).searchParams
+    if (query.has('subtitles')) requests.push(query.get('subtitles')!)
+  })
+  await page.getByLabel('上传文件选择器').setInputFiles({
+    name,
+    mimeType: 'video/x-matroska',
+    buffer: readFileSync('tests/fixtures/captions.mkv'),
+  })
+  const play = page.getByRole('button', { name: '播放 ' + name, exact: true })
+  await expect(play).toBeVisible()
+  expect(requests).toEqual([])
+  await play.click()
+  const video = page.locator('dialog video')
+  await expect(video.locator('track[default]')).toHaveAttribute('label', '简体中文')
+  await expect
+    .poll(() => video.evaluate((v: HTMLVideoElement) => !!v.error || v.readyState >= 1))
+    .toBe(true)
+  if (await video.evaluate((v: HTMLVideoElement) => !!v.error)) {
+    expect(browserName).toBe('webkit')
+    await expect(page.getByRole('link', { name: '下载原文件' })).toBeVisible()
+    return
+  }
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.pause()
+    v.currentTime = 0.8
+  })
+  const caption = () =>
+    video.evaluate((v: HTMLVideoElement) => {
+      const showing = Array.from(v.textTracks).find((t) => t.mode === 'showing')
+      return (showing?.activeCues?.[0] as VTTCue | undefined)?.text
+    })
+  await expect.poll(caption).toBe('第一句字幕')
+  expect(requests).toContain('2')
+  expect(requests).not.toContain('1')
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.currentTime = 2.7
+  })
+  await expect.poll(caption).toBe('拖动后的字幕')
+  await video.evaluate((v: HTMLVideoElement) => {
+    for (const track of Array.from(v.textTracks))
+      track.mode = track.language === 'en' ? 'showing' : 'disabled'
+  })
+  await expect.poll(caption).toBe('Second cue')
+  await video.evaluate((v: HTMLVideoElement) => {
+    for (const track of Array.from(v.textTracks)) track.mode = 'disabled'
+  })
+  expect(await caption()).toBeUndefined()
+})
 
 test('opens and seeks a video on demand, including from a share', async ({
   page,

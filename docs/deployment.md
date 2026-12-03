@@ -10,7 +10,7 @@
 
 ## 传输与可选加速
 
-`FILE_NEST_ACCEL_PREFIX` 默认空。此时鉴权后的单文件下载和播放由网关本地直读，支持 HEAD 和 Range。使用 Nginx sendfile 时，将其设为以斜线开头的独立内部 URL 前缀，以下占位符 `<accel_prefix>` 包含开头的斜线。应用必须与反向代理看到同一份文件。打包和需要原生分享映射的请求继续流式转发。图片缩略图按需生成，可执行的 FFmpeg 允许生成视频缩略图。可在支持 CoW 的文件系统上设 `FILE_NEST_REFLINK=1` 让 Copyparty 尝试克隆文件。
+`FILE_NEST_ACCEL_PREFIX` 默认空。此时鉴权后的单文件下载和播放由网关本地直读，支持 HEAD 和 Range。使用 Nginx sendfile 时，将其设为以斜线开头的独立内部 URL 前缀，以下占位符 `<accel_prefix>` 包含开头的斜线。应用必须与反向代理看到同一份文件。打包和需要原生分享映射的请求继续流式转发。图片缩略图按需生成，可执行的 FFmpeg 允许生成视频缩略图。应用运行账号的 PATH 中同时存在 `ffprobe` 和 `ffmpeg` 时，播放器可按需读取 MKV/WebM 内嵌文本字幕。选中的字幕转换为 WebVTT，进程内按文件版本缓存，音视频继续走原下载链路。可在支持 CoW 的文件系统上设 `FILE_NEST_REFLINK=1` 让 Copyparty 尝试克隆文件。
 
 在已有 HTTPS 虚拟主机内替换占位符。内部位置必须设置 `internal;`，别名和位置均保留结尾斜线。
 
