@@ -116,10 +116,12 @@ class Engine:
 
         limit_log()
         self.log_task = asyncio.create_task(monitor_log())
+        command = [sys.executable, "-m", "copyparty", "-c", str(config_path)]
+        if os.name == "posix":
+            # uvloop does not accept Popen's umask keyword. exec preserves the child PID.
+            command = ["/bin/sh", "-c", 'umask 077; exec "$@"', "copyparty", *command]
         self.process = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "copyparty", "-c", str(config_path),
-            cwd=str(data / "state"), stdout=self.log, stderr=self.log,
-            umask=0o077 if os.name == "posix" else -1,
+            *command, cwd=str(data / "state"), stdout=self.log, stderr=self.log,
         )
         self.url = f"http://127.0.0.1:{port}"
         deadline = asyncio.get_running_loop().time() + 120
@@ -174,8 +176,6 @@ class Engine:
   ses-db: {(data / 'state/sessions.db').as_posix()}
   hist: {(data / 'state/index').as_posix()}
   hash-mt: {min(4, os.cpu_count() or 1)}
-  chmod-f: {'640' if self.settings.accel_prefix else '600'}
-  chmod-d: {'750' if self.settings.accel_prefix else '700'}
   xvol
   {"reflink" if self.settings.reflink else "hardlink"}
   hardlink-only

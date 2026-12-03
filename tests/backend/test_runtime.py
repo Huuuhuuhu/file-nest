@@ -124,6 +124,28 @@ def test_volume_creation_masks(tmp_path, prefix, mode):
         assert (tmp_path / private).stat().st_mode & 0o777 == 0o700
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Linux production event loop")
+def test_native_process_starts_under_uvloop_with_private_state(tmp_path):
+    import secrets
+    from file_nest.engine import Engine
+    uvloop = pytest.importorskip("uvloop")
+
+    async def run():
+        settings = Settings(tmp_path, Path("dist"))
+        settings.prepare()
+        engine = Engine(settings)
+        try:
+            await engine.initialize(secrets.token_urlsafe(20))
+            assert (await engine.client.get(engine.url + "/?ls")).status_code == 200
+            assert engine.process.returncode is None
+            for name in ("copyparty.conf", "copyparty.log", "app.db", "sessions.db", "shares.db"):
+                assert (tmp_path / "state" / name).stat().st_mode & 0o077 == 0
+        finally:
+            await engine.close()
+
+    uvloop.run(run())
+
+
 def test_literal_search_and_folder_archive_name(client):
     upload(client, "a_b%.txt", b"one")
     upload(client, "axb0.txt", b"two")
