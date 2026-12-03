@@ -92,6 +92,23 @@ test('shows embedded Chinese subtitles by default and keeps cues in sync after s
     v.currentTime = 2.7
   })
   await expect.poll(caption).toBe('拖动后的字幕')
+  if (browserName === 'chromium') {
+    // activeCues can be populated even when the native renderer paints no captions.
+    const box = (await video.boundingBox())!
+    const clip = {
+      x: Math.ceil(box.x + box.width * 0.2),
+      y: Math.ceil(box.y + box.height * 0.55),
+      width: Math.floor(box.width * 0.6),
+      height: Math.floor(box.height * 0.44),
+    }
+    await page.mouse.move(0, 0)
+    const frame = () => page.screenshot({ clip, animations: 'disabled' })
+    const visible = await frame()
+    await video.evaluate((v: HTMLVideoElement) => {
+      Array.from(v.textTracks).find((t) => t.mode === 'showing')!.mode = 'hidden'
+    })
+    await expect.poll(async () => (await frame()).equals(visible)).toBe(false)
+  }
   await video.evaluate((v: HTMLVideoElement) => {
     for (const track of Array.from(v.textTracks))
       track.mode = track.language === 'en' ? 'showing' : 'disabled'

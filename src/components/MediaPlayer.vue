@@ -20,9 +20,18 @@ const tracks = ref<SubtitleTrack[]>([])
 const subtitleNotice = ref('')
 const vSubtitleMode = {
   beforeMount(element: HTMLTrackElement) {
-    // Set every mode before insertion so the browser only fetches the chosen language.
+    // Keep the browser from fetching its own preferred language during insertion.
     element.track.mode = element.default ? 'showing' : 'disabled'
   },
+}
+function subtitlesLoaded(event: Event) {
+  subtitleNotice.value = ''
+  const element = event.currentTarget as HTMLTrackElement
+  // Activate the native renderer once cues are available, respecting the viewer's current choice.
+  if (element.default && element.track.mode === 'showing') {
+    element.track.mode = 'hidden'
+    element.track.mode = 'showing'
+  }
 }
 const subtitleURL = computed(() =>
   props.file.mediaKind === 'video' && /\.(mkv|webm)$/i.test(props.file.path)
@@ -95,7 +104,7 @@ onBeforeUnmount(() => {
           :srclang="track.language"
           :label="track.label"
           :default="track.default"
-          @load="subtitleNotice = ''"
+          @load="subtitlesLoaded"
           @error="subtitleNotice = '字幕加载失败，可重新打开视频重试。'"
         />
       </component>
