@@ -78,10 +78,14 @@ onMounted(() => browse(path.value))
   <Modal :title="copy ? '复制到' : '移动到'" :busy="busy" @close="emit('close')">
     <div class="folder-picker">
       <nav class="breadcrumbs picker-breadcrumbs" aria-label="目标文件夹">
-        <button class="control" :disabled="busy" @click="browse('')"><Home :size="15" />全部文件</button>
+        <button class="control" :disabled="busy" @click="browse('')">
+          <Home :size="15" />全部文件
+        </button>
         <template v-for="crumb in breadcrumbs" :key="crumb.path">
           <ChevronRight :size="13" />
-          <button class="control" :disabled="busy" @click="browse(crumb.path)">{{ crumb.name }}</button>
+          <button class="control" :disabled="busy" @click="browse(crumb.path)">
+            {{ crumb.name }}
+          </button>
         </template>
       </nav>
       <div class="folder-picker-list" :aria-busy="loading">
@@ -103,7 +107,9 @@ onMounted(() => browse(path.value))
       </div>
       <p v-if="error" class="notice error" role="alert">
         {{ error
-        }}<button class="control text-button" :disabled="busy" @click="browse(path)">重新读取</button>
+        }}<button class="control text-button" :disabled="busy" @click="browse(path)">
+          重新读取
+        </button>
       </p>
       <footer class="modal-footer">
         <span class="picker-selection muted" :title="pending.map((item) => item.name).join('、')">{{
@@ -114,7 +120,9 @@ onMounted(() => browse(path.value))
               : `${pending.length} 项内容`
         }}</span>
         <div class="button-row">
-          <button class="control button secondary" :disabled="busy" @click="emit('close')">取消</button>
+          <button class="control button secondary" :disabled="busy" @click="emit('close')">
+            取消
+          </button>
           <button class="control button" :disabled="!allowed || busy" @click="submit">
             <LoaderCircle v-if="busy" class="spin" :size="16" /><Copy
               v-else-if="copy"

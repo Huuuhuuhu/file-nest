@@ -8,9 +8,11 @@ let useWorkers = typeof Worker !== 'undefined'
 export async function hashSlice(blob: Blob, lane: number): Promise<string> {
   if (useWorkers) {
     try {
-      const worker = workers[lane] ??= new Worker(new URL('./hash.worker.ts', import.meta.url), { type: 'module' })
+      const worker = (workers[lane] ??= new Worker(new URL('./hash.worker.ts', import.meta.url), {
+        type: 'module',
+      }))
       return await new Promise<string>((resolve, reject) => {
-        worker.onmessage = ({ data }) => data ? resolve(data) : reject()
+        worker.onmessage = ({ data }) => (data ? resolve(data) : reject())
         worker.onerror = worker.onmessageerror = reject
         worker.postMessage(blob)
       })
@@ -22,15 +24,25 @@ export async function hashSlice(blob: Blob, lane: number): Promise<string> {
   return chunkHash(await blob.arrayBuffer())
 }
 
-export async function parallel(count: number, width: number, job: (index: number, lane: number) => Promise<void>) {
+export async function parallel(
+  count: number,
+  width: number,
+  job: (index: number, lane: number) => Promise<void>,
+) {
   let next = 0
-  const results = await Promise.allSettled(Array.from({ length: Math.min(width, count) }, async (_, lane) => {
-    while (next < count) {
-      const i = next++
-      try { await job(i, lane) }
-      catch (error) { next = count; throw error }
-    }
-  }))
+  const results = await Promise.allSettled(
+    Array.from({ length: Math.min(width, count) }, async (_, lane) => {
+      while (next < count) {
+        const i = next++
+        try {
+          await job(i, lane)
+        } catch (error) {
+          next = count
+          throw error
+        }
+      }
+    }),
+  )
   for (const result of results) if (result.status === 'rejected') throw result.reason
 }
 

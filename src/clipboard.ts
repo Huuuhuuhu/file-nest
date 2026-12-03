@@ -130,7 +130,7 @@ export async function persistImages(
   html: string,
   images: File[] = [],
 ): Promise<{ html: string; missing: number }> {
-  const document = new DOMParser().parseFromString(cleanHTML(html), 'text/html')
+  const document = new DOMParser().parseFromString(html, 'text/html')
   let missing = 0,
     total = 0,
     imageIndex = 0
@@ -204,7 +204,7 @@ export async function copyText(value: Pick<NoteDraft, 'kind' | 'text' | 'html'>)
   }
   // Promises are constructed within the click handler, preserving Safari user activation.
   const html = (async () => {
-    const doc = new DOMParser().parseFromString(cleanHTML(value.html), 'text/html')
+    const doc = new DOMParser().parseFromString(value.html, 'text/html')
     for (const img of doc.querySelectorAll('img')) {
       if (img.src.startsWith('data:')) continue
       const url = new URL(img.src, location.href)

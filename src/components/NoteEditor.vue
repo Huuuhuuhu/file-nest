@@ -23,7 +23,7 @@ import {
 import Modal from './Modal.vue'
 import type { Note, NoteDraft } from '../types'
 import { api } from '../api'
-import { clipboardDraft, persistImages, cleanHTML } from '../clipboard'
+import { clipboardDraft, persistImages } from '../clipboard'
 const props = defineProps<{ note?: Note | null }>()
 const emit = defineEmits<{ close: []; saved: [note: Note] }>()
 const draft = ref<NoteDraft>({
@@ -59,8 +59,7 @@ const editor = useEditor({
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
     Highlight.configure({ multicolor: true }),
   ],
-  content:
-    draft.value.kind === 'rich' ? cleanHTML(draft.value.html) : literalContent(draft.value.text),
+  content: draft.value.kind === 'rich' ? draft.value.html : literalContent(draft.value.text),
   parseOptions: { preserveWhitespace: 'full' },
   enableInputRules: false,
   enablePasteRules: false,
@@ -195,7 +194,8 @@ onBeforeUnmount(() => {
         aria-label="文字格式"
         :inert="busy || preparing"
       >
-        <button class="control"
+        <button
+          class="control"
           type="button"
           title="加粗"
           :class="{ active: editor.isActive('bold') }"
@@ -203,45 +203,77 @@ onBeforeUnmount(() => {
         >
           <Bold :size="17" />
         </button>
-        <button class="control" type="button" title="斜体" :class="{ active: editor.isActive('italic') }" @click="editor.chain().focus().toggleItalic().run()">
+        <button
+          class="control"
+          type="button"
+          title="斜体"
+          :class="{ active: editor.isActive('italic') }"
+          @click="editor.chain().focus().toggleItalic().run()"
+        >
           <Italic :size="17" />
         </button>
-        <button class="control"
+        <button
+          class="control"
           type="button"
-          title="标题" :class="{ active: editor.isActive('heading') }"
+          title="标题"
+          :class="{ active: editor.isActive('heading') }"
           @click="editor.chain().focus().toggleHeading({ level: 2 }).run()"
         >
           <Heading2 :size="19" />
         </button>
         <span class="separator" />
-        <button class="control"
+        <button
+          class="control"
           type="button"
-          title="无序列表" :class="{ active: editor.isActive('bulletList') }"
+          title="无序列表"
+          :class="{ active: editor.isActive('bulletList') }"
           @click="editor.chain().focus().toggleBulletList().run()"
         >
           <List :size="18" />
         </button>
-        <button class="control"
+        <button
+          class="control"
           type="button"
-          title="有序列表" :class="{ active: editor.isActive('orderedList') }"
+          title="有序列表"
+          :class="{ active: editor.isActive('orderedList') }"
           @click="editor.chain().focus().toggleOrderedList().run()"
         >
           <ListOrdered :size="18" />
         </button>
-        <button class="control" type="button" title="引用" :class="{ active: editor.isActive('blockquote') }" @click="editor.chain().focus().toggleBlockquote().run()">
+        <button
+          class="control"
+          type="button"
+          title="引用"
+          :class="{ active: editor.isActive('blockquote') }"
+          @click="editor.chain().focus().toggleBlockquote().run()"
+        >
           <Quote :size="17" />
         </button>
-        <button class="control"
+        <button
+          class="control"
           type="button"
-          title="代码块" :class="{ active: editor.isActive('codeBlock') }"
+          title="代码块"
+          :class="{ active: editor.isActive('codeBlock') }"
           @click="editor.chain().focus().toggleCodeBlock().run()"
         >
           <Code2 :size="18" />
         </button>
         <span class="separator" />
-        <button class="control" type="button" title="撤销" :disabled="!editor.can().undo()" @click="editor.chain().focus().undo().run()">
+        <button
+          class="control"
+          type="button"
+          title="撤销"
+          :disabled="!editor.can().undo()"
+          @click="editor.chain().focus().undo().run()"
+        >
           <Undo2 :size="17" /></button
-        ><button class="control" type="button" title="重做" :disabled="!editor.can().redo()" @click="editor.chain().focus().redo().run()">
+        ><button
+          class="control"
+          type="button"
+          title="重做"
+          :disabled="!editor.can().redo()"
+          @click="editor.chain().focus().redo().run()"
+        >
           <Redo2 :size="17" />
         </button>
       </div>
@@ -253,8 +285,11 @@ onBeforeUnmount(() => {
       <p v-if="error" class="notice error" role="alert">{{ error }}</p>
       <div v-if="confirmDiscard" class="discard-bar">
         <span>放弃尚未保存的修改？</span
-        ><button type="button" class="control text-button" @click="confirmDiscard = false">继续编辑</button
-        ><button type="button" class="control text-button danger" @click="emit('close')">放弃修改</button>
+        ><button type="button" class="control text-button" @click="confirmDiscard = false">
+          继续编辑</button
+        ><button type="button" class="control text-button danger" @click="emit('close')">
+          放弃修改
+        </button>
       </div>
       <footer class="modal-footer">
         <span class="muted">{{ count.toLocaleString() }} 字符</span>

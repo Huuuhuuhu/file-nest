@@ -11,7 +11,7 @@
 - 文件列表、导航、文本与分享页面是依据讨论后的范围编写的适配界面，不能称为完整 Quantum 前端的无修改移植。
 - 不使用 Quantum 名称、商标或标志暗示官方背书。
 - `src/droppedFiles.ts` 的目录分批读取方法适配自 `frontend/src/utils/upload.js`，转换为 TypeScript 并用于文件/空目录收集；保留循环读取到空批次的行为。
-- `src/fileDrag.ts` 的内部拖放、选中项处理及目标高亮交互适配自 `frontend/src/components/files/ListingItem.vue` 与 `Breadcrumbs.vue`；改为 Vue 组合式函数，使用本次拖动令牌和账号校验区分内部移动与外部上传，并接入 `src/fileOperations.ts` 的共享移动队列。
+- `src/fileDrag.ts` 的内部拖放、选中项处理及目标高亮交互适配自 `frontend/src/components/files/ListingItem.vue` 与 `Breadcrumbs.vue`；改为 Vue 组合式函数，通过当前视图的拖动状态区分内部移动与外部上传，并接入 `src/fileOperations.ts` 的共享移动队列。
 
 ## Copyparty
 

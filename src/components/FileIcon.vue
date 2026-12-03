@@ -21,7 +21,13 @@ const props = defineProps<{
 }>()
 const loaded = ref(false)
 const failed = ref(false)
-watch(() => props.thumb, () => { loaded.value = failed.value = false }, { flush: 'sync' })
+watch(
+  () => props.thumb,
+  () => {
+    loaded.value = failed.value = false
+  },
+  { flush: 'sync' },
+)
 const kind = computed(() => {
   if (props.directory) return { icon: Folder, color: 'folder' }
   if (props.mediaKind) return { icon: Play, color: props.mediaKind }
@@ -39,7 +45,16 @@ const kind = computed(() => {
 <template>
   <span class="file-icon" :class="kind.color">
     <component :is="kind.icon" :size="size || 23" :stroke-width="1.7" />
-    <img v-if="thumb && !failed" :key="thumb" :src="thumb" alt="" loading="lazy" decoding="async"
-      :class="{ loaded }" @load="loaded = true" @error="failed = true" />
+    <img
+      v-if="thumb && !failed"
+      :key="thumb"
+      :src="thumb"
+      alt=""
+      loading="lazy"
+      decoding="async"
+      :class="{ loaded }"
+      @load="loaded = true"
+      @error="failed = true"
+    />
   </span>
 </template>

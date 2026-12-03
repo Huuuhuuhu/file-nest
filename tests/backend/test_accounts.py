@@ -60,7 +60,6 @@ def test_native_accounts_upload_search_moves_and_files_are_isolated(accounts):
     with httpx.Client(trust_env=False) as h:
         assert h.get(engine.url + "/files/?ls", headers={"PW": native}).status_code == 403
         assert h.get(engine.url + "/control/?ls", headers={"PW": native}).status_code == 403
-    assert c.get("/api/files", headers={"X-File-Nest-User": "owner"}).status_code == 401
     for path in ("../files/private-alice.txt", "%2e%2e%2ffiles/private-alice.txt", "..%5cfiles%5cprivate-alice.txt"):
         assert c.get("/engine/files/" + path + "?dl").status_code in (400, 404)
     assert (c.app.state.settings.data / "users" / bob_id / "files/中文目录/新名字.txt").read_bytes() == b"bob"

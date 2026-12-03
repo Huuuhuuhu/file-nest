@@ -121,7 +121,11 @@ async function copy(value: string, name: string) {
             aria-label="分享链接"
             readonly
             @focus="($event.target as HTMLInputElement).select()"
-          /><button class="control icon-button" aria-label="复制分享链接" @click="copy(shareURL, 'page')">
+          /><button
+            class="control icon-button"
+            aria-label="复制分享链接"
+            @click="copy(shareURL, 'page')"
+          >
             <Check v-if="copied === 'page'" :size="18" /><Copy v-else :size="18" />
           </button></div
       ></label>

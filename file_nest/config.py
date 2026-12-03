@@ -31,12 +31,14 @@ class Settings:
 
     accel_prefix: str = ""
     test_mode: bool = False
+    reflink: bool = False
 
     @classmethod
     def local(cls) -> "Settings":
         root = Path(__file__).resolve().parent.parent
         return cls(Path(os.environ.get("FILE_NEST_DATA", root / ".local")).resolve(), root / "dist",
-                   accel_prefix=os.environ.get("FILE_NEST_ACCEL_PREFIX", "").rstrip("/"))
+                   accel_prefix=os.environ.get("FILE_NEST_ACCEL_PREFIX", "").rstrip("/"),
+                   reflink=os.environ.get("FILE_NEST_REFLINK", "").lower() in ("1", "true", "yes"))
 
     def prepare(self) -> None:
         if self.accel_prefix and (not self.accel_prefix.startswith("/") or not all(

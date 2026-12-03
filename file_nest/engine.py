@@ -50,8 +50,7 @@ def volume(user_id: str) -> str:
 
 
 def engine_path(path: str = "", directory: bool = False, user_id: str = "owner") -> str:
-    clean = safe_path(path)
-    return "/" + volume(user_id) + "/" + quote(clean, safe="/") + ("/" if clean and directory else "")
+    return "/" + volume(user_id) + "/" + quote(path, safe="/") + ("/" if path and directory else "")
 
 
 class Engine:
@@ -172,6 +171,7 @@ class Engine:
   chmod-f: {'640' if self.settings.accel_prefix else '600'}
   chmod-d: {'750' if self.settings.accel_prefix else '700'}
   xvol
+  {"reflink" if self.settings.reflink else ""}
   j: 1
   snap-wri: 30
 

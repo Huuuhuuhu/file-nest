@@ -86,7 +86,10 @@ async function submit() {
         <p v-if="!initialized && !setupAllowed" class="notice error">
           请先在服务器本地创建首个账号。
         </p>
-        <button class="control button login-submit" :disabled="busy || (!initialized && !setupAllowed)">
+        <button
+          class="control button login-submit"
+          :disabled="busy || (!initialized && !setupAllowed)"
+        >
           <LoaderCircle v-if="busy" class="spin" :size="18" />{{
             busy ? '请稍候…' : registering ? '注册' : '登录'
           }}

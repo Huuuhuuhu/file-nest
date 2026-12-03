@@ -56,14 +56,16 @@ async function save() {
     <form @submit.prevent="save">
       <div class="modal-body profile-body">
         <div class="profile-tabs" aria-label="账号设置">
-          <button class="control"
+          <button
+            class="control"
             type="button"
             :class="{ active: mode === 'profile' }"
             :disabled="busy"
             @click="switchMode('profile')"
           >
             个人资料</button
-          ><button class="control"
+          ><button
+            class="control"
             type="button"
             :class="{ active: mode === 'password' }"
             :disabled="busy"
@@ -106,7 +108,12 @@ async function save() {
         <p v-if="error" class="notice error" role="alert">{{ error }}</p>
       </div>
       <footer class="modal-footer">
-        <button type="button" class="control button secondary" :disabled="busy" @click="emit('close')">
+        <button
+          type="button"
+          class="control button secondary"
+          :disabled="busy"
+          @click="emit('close')"
+        >
           取消</button
         ><button class="control button" :disabled="busy">
           <LoaderCircle v-if="busy" class="spin" :size="16" />保存

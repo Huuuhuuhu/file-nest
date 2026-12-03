@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, watch, defineAsyncComponent } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, h, defineAsyncComponent } from 'vue'
 import {
   Layers,
   FolderClosed,
@@ -7,53 +7,51 @@ import {
   Link,
   ArrowUpDown,
   Search,
-  Plus,
-  FolderPlus,
   Menu,
   X,
-  ChevronRight,
-  Home,
-  List,
-  Grid2X2,
-  Download,
-  MoreHorizontal,
   Pencil,
   Trash2,
-  MoveRight,
   Copy,
   Check,
   LogOut,
   Sun,
   Moon,
-  ArrowUp,
-  ArrowDown,
   LoaderCircle,
   UploadCloud,
-  AlignLeft,
 } from '@lucide/vue'
-import { api, post, fileURL, thumbURL, formatDate, download, setActingUser } from './api'
+import { api, post, formatDate } from './api'
 import type { FileEntry, Note, NoteSummary, Share, StorageSummary, User } from './types'
-import { addUploads, ensureDirectory, clearDirectoryCache, restoreUploads, uploads, resetUploads } from './up2k'
-import { copyText, cleanHTML } from './clipboard'
-import { size, sortFiles } from './format'
+import {
+  addUploads,
+  ensureDirectory,
+  clearDirectoryCache,
+  restoreUploads,
+  uploads,
+  resetUploads,
+} from './up2k'
+import { copyText } from './clipboard'
+import FilesView from './components/FilesView.vue'
+import NotesView from './components/NotesView.vue'
+import SharesView from './components/SharesView.vue'
+import { endSession, sessionSignal, useSession } from './composables/useSession'
+import { useToast } from './composables/useToast'
 import LoadingSpinner from './vendor/quantum/LoadingSpinner.vue'
-import FileIcon from './components/FileIcon.vue'
 import Modal from './components/Modal.vue'
-import FilePreview from './components/FilePreview.vue'
 import FloatingTransfers from './components/FloatingTransfers.vue'
-import MediaPlayer from './components/MediaPlayer.vue'
-const NoteEditor = defineAsyncComponent(() => import('./components/NoteEditor.vue'))
+const NoteEditor = defineAsyncComponent({
+  loader: () => import('./components/NoteEditor.vue'),
+  delay: 0,
+  loadingComponent: { render: () => h(Modal, { title: '正在打开文本', busy: true }) },
+})
 import ShareDialog from './components/ShareDialog.vue'
 import Transfers from './components/Transfers.vue'
-import FolderPicker from './components/FolderPicker.vue'
 import PublicView from './components/PublicView.vue'
 import Avatar from './components/Avatar.vue'
 import AuthView from './components/AuthView.vue'
 import ProfileDialog from './components/ProfileDialog.vue'
-import UploadButton from './components/UploadButton.vue'
 import StorageDashboard from './components/StorageDashboard.vue'
 import { droppedFiles } from './droppedFiles'
-import { useFileDrag, isInternalDrag } from './fileDrag'
+import { isInternalDrag } from './fileDrag'
 
 const publicId = location.pathname.match(/^\/s\/([^/]+)\/?$/)?.[1]
 type Tab = 'files' | 'texts' | 'shares' | 'transfers'
@@ -81,44 +79,17 @@ const tab = ref<Tab>('files'),
   query = ref(''),
   loading = ref(false),
   error = ref(''),
-  mobileNav = ref(false),
-  grid = ref(false),
-  sort = ref('name'),
-  ascending = ref(true)
+  mobileNav = ref(false)
 const files = ref<FileEntry[]>([]),
-  playing = ref<FileEntry | null>(null),
   notes = ref<NoteSummary[]>([]),
   shares = ref<Share[]>([]),
   selected = ref<Set<string>>(new Set())
-const {
-  target: dragTarget,
-  draggedPaths,
-  busy: movingFiles,
-  failure: moveFailure,
-  start: startFileDrag,
-  over: folderDragOver,
-  leave: folderDragLeave,
-  drop: dropIntoFolder,
-  reset: resetFileDrag,
-  retry: retryFileMove,
-} = useFileDrag({
-  files,
-  selected,
-  account: () => user.value?.id,
-  changed: filesRelocated,
-  done: (count) => notify(`已移动 ${count} 项`),
-})
-const fileCounts = computed(() => {
-  const folders = files.value.filter((file) => file.directory).length
-  return `${folders} 个文件夹 · ${files.value.length - folders} 个文件`
-})
 const fileInput = ref<HTMLInputElement>(),
   folderInput = ref<HTMLInputElement>(),
   searchInput = ref<HTMLInputElement>()
 const editNote = ref<Note | null>(null),
   editorOpen = ref(false),
   viewNote = ref<Note | null>(null)
-const moveTarget = ref<{ entries: FileEntry[]; initialPath: string; copy: boolean } | null>(null)
 const searchShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ F' : 'Ctrl F'
 const shareTarget = ref<{
   kind: 'files' | 'note'
@@ -139,57 +110,33 @@ const dialog = ref<{
   actionBusy = ref(false),
   actionError = ref('')
 const dragDepth = ref(0),
-  toast = ref(''),
   copiedNote = ref(''),
   theme = ref('light')
-let toastTimer: ReturnType<typeof setTimeout>,
-  searchTimer: ReturnType<typeof setTimeout>,
+const { toast, notify } = useToast()
+const scrollPositions = new Map<string, number>()
+let searchTimer: ReturnType<typeof setTimeout>,
   loadVersion = 0
 try {
   theme.value = localStorage.getItem('file-nest:theme') || 'light'
-  grid.value = localStorage.getItem('file-nest:grid') === 'true'
 } catch {}
 watch(
   theme,
   (value) => {
     document.documentElement.dataset.theme = value
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim())
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute(
+        'content',
+        getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim(),
+      )
     try {
       localStorage.setItem('file-nest:theme', value)
     } catch {}
   },
   { immediate: true },
 )
-watch(grid, (value) => {
-  try {
-    localStorage.setItem('file-nest:grid', String(value))
-  } catch {}
-})
 const pending = computed(() => uploads.filter((t) => t.stage !== 'done').length)
-const breadcrumbs = computed(() =>
-  path.value
-    .split('/')
-    .filter(Boolean)
-    .map((name, i, parts) => ({ name, path: parts.slice(0, i + 1).join('/') })),
-)
-const sortedFiles = computed(() => sortFiles(files.value, sort.value, ascending.value))
-const noteCards = computed(() => notes.value.map(note => ({ ...note, previewHtml: cleanHTML(note.previewHtml, true) })))
-const allSelected = computed(
-  () => files.value.length > 0 && files.value.every((f) => selected.value.has(f.path)),
-)
-const visibleShares = computed(() =>
-  shares.value.filter((s) =>
-    (s.kind === 'note' ? s.excerpt || '' : s.title)
-      .toLowerCase()
-      .includes(query.value.toLowerCase()),
-  ),
-)
 const pageName = computed(() => tabs.find((t) => t.id === tab.value)?.label || '')
-function notify(message: string) {
-  toast.value = message
-  clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => (toast.value = ''), 3500)
-}
 function parseLocation() {
   const params = new URLSearchParams(location.search)
   const next = params.get('tab')
@@ -197,7 +144,6 @@ function parseLocation() {
   path.value = params.get('path') || ''
 }
 function navigate(next: Tab, folder = '') {
-  resetFileDrag()
   if (mobileNav.value) (document.activeElement as HTMLElement)?.blur()
   tab.value = next
   path.value = folder
@@ -244,9 +190,22 @@ watch(query, () => {
     void load()
   }, 250)
 })
+const publish = useSession(async () => {
+  if (publicId) return
+  expired()
+  try {
+    const status = await api('/api/status')
+    if (status.user) await loggedIn(status.user)
+  } catch (err: any) {
+    if (err.name !== 'AbortError') loginError.value = err.message
+  }
+})
+async function signedIn(value: User) {
+  publish()
+  await loggedIn(value)
+}
 async function loggedIn(value: User) {
   user.value = value
-  setActingUser(value.id)
   initialized.value = true
   authenticated.value = true
   restoreUploads(value.id)
@@ -269,6 +228,7 @@ function openStorage() {
   void loadStorage()
 }
 function profileSaved(value: User, message: string) {
+  publish()
   user.value = value
   profileOpen.value = false
   mobileNav.value = false
@@ -279,16 +239,17 @@ async function logout() {
   try {
     await post('/api/logout')
     expired()
+    publish()
   } catch (err: any) {
     notify(err.message)
   }
 }
 function expired() {
-  resetFileDrag()
+  endSession()
+  scrollPositions.clear()
   resetUploads()
   mobileNav.value = false
   dragDepth.value = 0
-  setActingUser('')
   user.value = null
   storageSummary.value = null
   storageOpen.value = false
@@ -300,10 +261,8 @@ function expired() {
   shares.value = []
   selected.value = new Set()
   viewNote.value = null
-  playing.value = null
   editorOpen.value = false
   shareTarget.value = null
-  moveTarget.value = null
   dialog.value = null
   query.value = ''
   path.value = ''
@@ -319,14 +278,6 @@ function picked(event: Event) {
   }
   input.value = ''
 }
-function toggle(entry: FileEntry) {
-  const next = new Set(selected.value)
-  next.has(entry.path) ? next.delete(entry.path) : next.add(entry.path)
-  selected.value = next
-}
-function toggleAll() {
-  selected.value = allSelected.value ? new Set() : new Set(files.value.map((f) => f.path))
-}
 function fileShare(entries: FileEntry[]) {
   shareTarget.value = {
     kind: 'files',
@@ -339,10 +290,8 @@ function newText() {
   editorOpen.value = true
 }
 async function openNote(note: Pick<Note, 'id'>) {
-  const account = user.value?.id
   try {
-    const value = await api('/api/notes/' + note.id)
-    if (account === user.value?.id) viewNote.value = value
+    viewNote.value = await api('/api/notes/' + note.id)
   } catch (err: any) {
     notify(err.message)
   }
@@ -429,37 +378,6 @@ function shareNote(note: Note) {
   shareTarget.value = { kind: 'note', noteId: note.id, title: '文本分享' }
   viewNote.value = null
 }
-function selectionEntries() {
-  return files.value.filter((f) => selected.value.has(f.path))
-}
-function chooseDestination(copy: boolean, item?: FileEntry) {
-  const entries = item ? [item] : selectionEntries()
-  if (!entries.length) return
-  document.querySelectorAll<HTMLDetailsElement>('.more-menu[open]').forEach((menu) => {
-    menu.open = false
-  })
-  moveTarget.value = {
-    entries,
-    copy,
-    initialPath: item ? item.path.split('/').slice(0, -1).join('/') : path.value,
-  }
-}
-function filesRelocated(paths: string[]) {
-  selected.value = new Set([...selected.value].filter((value) => !paths.includes(value)))
-  void load()
-}
-function relocationDone(count: number) {
-  notify(`已${moveTarget.value?.copy ? '复制' : '移动'} ${count} 项`)
-  moveTarget.value = null
-}
-async function downloadSelection() {
-  try {
-    const result = await post('/api/archive', { paths: [...selected.value] })
-    download(result.url)
-  } catch (err: any) {
-    notify(err.message)
-  }
-}
 async function drop(event: DragEvent) {
   event.preventDefault()
   dragDepth.value = 0
@@ -471,14 +389,13 @@ async function drop(event: DragEvent) {
   )
     return
   const destination = path.value,
-    account = user.value?.id
+    signal = sessionSignal()
   try {
     const result = await droppedFiles(event.dataTransfer)
     for (const folder of result.directories) {
-      if (account !== user.value?.id) return
-      await ensureDirectory([destination, folder].filter(Boolean).join('/'))
+      await ensureDirectory([destination, folder].filter(Boolean).join('/'), signal)
     }
-    if (account !== user.value?.id) return
+    signal.throwIfAborted()
     if (result.files.length) {
       addUploads(result.files, destination)
       notify(`已添加 ${result.files.length} 个上传任务`)
@@ -502,13 +419,6 @@ function keydown(e: KeyboardEvent) {
     !publicId &&
     searchInput.value &&
     !searchInput.value.disabled &&
-    !editorOpen.value &&
-    !viewNote.value &&
-    !shareTarget.value &&
-    !dialog.value &&
-    !moveTarget.value &&
-    !profileOpen.value &&
-    !moveFailure.value &&
     !document.querySelector('dialog[open]')
   ) {
     e.preventDefault()
@@ -517,15 +427,7 @@ function keydown(e: KeyboardEvent) {
     searchInput.value.select()
   }
 }
-function closeMenus(event: Event) {
-  if (event instanceof KeyboardEvent && event.key !== 'Escape') return
-  const element = event.target as HTMLElement
-  for (const menu of document.querySelectorAll<HTMLDetailsElement>('.more-menu[open]')) {
-    if (event instanceof KeyboardEvent || !menu.contains(element) || element.closest('button')) menu.open = false
-  }
-}
 function popstate() {
-  playing.value = null
   parseLocation()
   query.value = ''
   void load()
@@ -558,21 +460,16 @@ onMounted(async () => {
     booting.value = false
   }
   window.addEventListener('keydown', keydown, { capture: true })
-  document.addEventListener('click', closeMenus)
-  document.addEventListener('keydown', closeMenus)
   window.addEventListener('popstate', popstate)
   window.addEventListener('session-expired', expired)
   window.addEventListener('upload-complete', uploadDone)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', keydown, { capture: true })
-  document.removeEventListener('click', closeMenus)
-  document.removeEventListener('keydown', closeMenus)
   window.removeEventListener('popstate', popstate)
   window.removeEventListener('session-expired', expired)
   window.removeEventListener('upload-complete', uploadDone)
   clearTimeout(uploadTimer)
-  clearTimeout(toastTimer)
   clearTimeout(searchTimer)
 })
 </script>
@@ -588,7 +485,7 @@ onBeforeUnmount(() => {
     :initialized="initialized"
     :setup-allowed="setupAllowed"
     :initial-error="loginError"
-    @authenticated="loggedIn"
+    @authenticated="signedIn"
   />
   <div
     v-else
@@ -614,7 +511,8 @@ onBeforeUnmount(() => {
         ><span class="brand-mark"><Layers :size="24" /></span><span>File Nest</span></a
       >
       <nav aria-label="主导航">
-        <button class="control"
+        <button
+          class="control"
           v-for="item in tabs"
           :key="item.id"
           :class="{ active: tab === item.id }"
@@ -643,7 +541,12 @@ onBeforeUnmount(() => {
           <button class="control account-profile" @click="profileOpen = true">
             <Avatar :src="avatarURL" /><strong>{{ user?.username }}</strong>
           </button>
-          <button class="control icon-button" title="退出登录" aria-label="退出登录" @click="logout">
+          <button
+            class="control icon-button"
+            title="退出登录"
+            aria-label="退出登录"
+            @click="logout"
+          >
             <LogOut :size="17" />
           </button>
         </div>
@@ -651,7 +554,11 @@ onBeforeUnmount(() => {
     </aside>
     <div class="main-shell">
       <header class="topbar">
-        <button class="control icon-button mobile-menu" aria-label="打开导航" @click="mobileNav = true">
+        <button
+          class="control icon-button mobile-menu"
+          aria-label="打开导航"
+          @click="mobileNav = true"
+        >
           <Menu :size="22" />
         </button>
         <div class="search-box">
@@ -663,7 +570,12 @@ onBeforeUnmount(() => {
             "
             aria-label="搜索"
             :disabled="tab === 'transfers'"
-          /><button v-if="query" class="control icon-button" aria-label="清空搜索" @click="query = ''">
+          /><button
+            v-if="query"
+            class="control icon-button"
+            aria-label="清空搜索"
+            @click="query = ''"
+          >
             <X :size="15" /></button
           ><kbd v-else-if="tab !== 'transfers'">{{ searchShortcut }}</kbd>
         </div>
@@ -685,339 +597,42 @@ onBeforeUnmount(() => {
         </div>
       </header>
       <main class="workspace">
-        <template v-if="tab === 'files'">
-          <div class="section-heading">
-            <div>
-              <h1>
-                {{ query ? '搜索结果' : path ? path.split('/').pop() : '全部文件'
-                }}<span
-                  class="count-summary"
-                  tabindex="0"
-                  :aria-label="fileCounts"
-                  aria-describedby="file-count-tooltip"
-                  ><span class="count-pill">{{ files.length }}</span
-                  ><span id="file-count-tooltip" class="count-tooltip" role="tooltip">{{
-                    fileCounts
-                  }}</span></span
-                >
-              </h1>
-            </div>
-            <div class="button-row heading-actions">
-              <UploadButton @choose="chooseUpload" />
-              <button class="control button secondary" aria-label="新建文件夹" @click="showDialog('mkdir')">
-                <FolderPlus :size="17" /><span>新建文件夹</span>
-              </button>
-            </div>
-          </div>
-          <div class="file-toolbar">
-            <div class="breadcrumbs">
-              <button class="control"
-                :class="{ 'drop-target': dragTarget === '' }"
-                @click="navigate('files')"
-                @dragenter="folderDragOver($event, '')"
-                @dragover="folderDragOver($event, '')"
-                @dragleave="folderDragLeave($event, '')"
-                @drop="dropIntoFolder($event, '')"
-              >
-                <Home :size="15" /><span>全部文件</span></button
-              ><template v-for="crumb in breadcrumbs" :key="crumb.path"
-                ><ChevronRight :size="13" /><button class="control"
-                  :class="{ 'drop-target': dragTarget === crumb.path }"
-                  @click="navigate('files', crumb.path)"
-                  @dragenter="folderDragOver($event, crumb.path)"
-                  @dragover="folderDragOver($event, crumb.path)"
-                  @dragleave="folderDragLeave($event, crumb.path)"
-                  @drop="dropIntoFolder($event, crumb.path)"
-                >
-                  {{ crumb.name }}
-                </button></template
-              >
-            </div>
-            <div class="button-row">
-              <template v-if="grid">
-                <select v-model="sort" class="sort-picker" aria-label="排序方式"><option value="name">名称</option><option value="size">大小</option><option value="modified">修改时间</option></select>
-                <button class="control icon-button" :aria-label="ascending ? '升序' : '降序'" @click="ascending = !ascending"><component :is="ascending ? ArrowUp : ArrowDown" :size="15"/></button>
-              </template>
-              <div class="view-switch">
-                <button
-                  class="control icon-button"
-                  :class="{ active: !grid }"
-                  title="列表视图"
-                  aria-label="列表视图"
-                  @click="grid = false"
-                >
-                  <List :size="18" /></button
-                ><button
-                  class="control icon-button"
-                  :class="{ active: grid }"
-                  title="网格视图"
-                  aria-label="网格视图"
-                  @click="grid = true"
-                >
-                  <Grid2X2 :size="17" />
-                </button>
-              </div>
-            </div>
-          </div>
-          <div v-if="selected.size" class="selection-bar" :inert="movingFiles">
-            <span>已选择 {{ selected.size }} 项</span
-            ><button class="control text-button" @click="downloadSelection">
-              <Download :size="16" />下载</button
-            ><button class="control text-button" @click="fileShare(selectionEntries())">
-              <Link :size="16" />分享</button
-            ><button class="control text-button" @click="chooseDestination(false)">
-              <MoveRight :size="16" />移动到</button
-            ><button class="control text-button danger" @click="showDialog('delete')">
-              <Trash2 :size="16" />删除</button
-            ><button class="control text-button selection-clear" @click="selected = new Set()">
-              取消选择
-            </button>
-          </div>
-          <p v-if="error" class="notice error" role="alert">
-            {{ error }}<button class="control text-button" @click="load">重试</button>
-          </p>
-          <div v-if="loading && !files.length" class="empty-state">
-            <LoaderCircle class="spin" :size="26" />
-            <p>正在读取文件…</p>
-          </div>
-          <div v-else-if="!files.length && !error" class="empty-state quiet">
-            <span class="empty-icon"
-              ><Search v-if="query" :size="34" /><FolderClosed
-                v-else
-                :size="36"
-                :stroke-width="1.4"
-            /></span>
-            <h2>
-              {{ query ? '没有找到相关文件' : path ? '文件夹为空' : '暂无文件' }}
-            </h2>
-          </div>
-          <div
-            v-else-if="files.length"
-            class="file-container"
-            :class="{ 'grid-view': grid }"
-            :aria-busy="movingFiles"
-            :inert="movingFiles"
-          >
-            <div v-if="!grid" class="file-table-head">
-              <input
-                type="checkbox"
-                aria-label="全选文件"
-                :checked="allSelected"
-                @change="toggleAll"
-              /><button class="control" @click="sort === 'name' ? (ascending = !ascending) : (sort = 'name')">
-                名称<ArrowUp v-if="sort === 'name' && ascending" :size="13" /><ArrowDown
-                  v-else-if="sort === 'name'"
-                  :size="13"
-                /></button
-              ><button
-                class="control size-col"
-                @click="sort === 'size' ? (ascending = !ascending) : (sort = 'size')"
-              >
-                大小<component v-if="sort === 'size'" :is="ascending ? ArrowUp : ArrowDown" :size="13"/></button
-              ><button
-                class="control date-col"
-                @click="sort === 'modified' ? (ascending = !ascending) : (sort = 'modified')"
-              >
-                修改时间<component v-if="sort === 'modified'" :is="ascending ? ArrowUp : ArrowDown" :size="13"/></button
-              ><span />
-            </div>
-            <article
-              v-for="item in sortedFiles"
-              :key="item.path"
-              class="file-row"
-              :class="{
-                selected: selected.has(item.path),
-                folder: item.directory,
-                'drop-target': dragTarget === item.path,
-                'drag-source': draggedPaths.has(item.path),
-              }"
-              :draggable="!movingFiles"
-              :data-file-path="item.path"
-              @dragstart="startFileDrag($event, item)"
-              @dragenter="item.directory && folderDragOver($event, item.path)"
-              @dragover="item.directory && folderDragOver($event, item.path)"
-              @dragleave="item.directory && folderDragLeave($event, item.path)"
-              @drop="item.directory && dropIntoFolder($event, item.path)"
-            >
-              <button
-                v-if="item.directory || item.mediaKind || item.previewKind"
-                class="control entry-open"
-                :aria-label="item.directory ? '打开文件夹 ' + item.name : item.mediaKind ? '播放 ' + item.name : item.name"
-                :title="item.mediaKind ? '播放 ' + item.name : undefined"
-                @click="item.directory ? navigate('files', item.path) : (playing = item)"
-              />
-              <input
-                type="checkbox"
-                :aria-label="'选择 ' + item.name"
-                :checked="selected.has(item.path)"
-                @change="toggle(item)"
-              />
-              <div class="file-identity">
-                <FileIcon
-                  :name="item.name"
-                  :directory="item.directory"
-                  :media-kind="item.mediaKind"
-                  :size="grid ? 32 : 23"
-                  :thumb="grid ? thumbURL(item) : undefined"
-                />
-                <div class="file-text">
-                  <span
-                    v-if="item.directory || item.mediaKind || item.previewKind"
-                    class="file-name"
-                    :title="item.name"
-                    >{{ item.name }}</span
-                  >
-                  <button
-                    v-else
-                    class="control file-name"
-                    :title="item.name"
-                    @click="download(fileURL(item.path))"
-                  >
-                    {{ item.name }}</button
-                  ><span v-if="query" class="file-subtitle">{{ item.path }}</span
-                  ><span v-else-if="grid" class="file-subtitle">{{
-                    item.directory ? '文件夹' : size(item.size)
-                  }}</span>
-                </div>
-              </div>
-              <span class="size-col file-size">{{
-                item.directory ? '文件夹' : size(item.size)
-              }}</span
-              ><span class="date-col file-date">{{ formatDate(item.modified) }}</span>
-              <div class="row-actions">
-                <button
-                  class="control icon-button"
-                  :aria-label="'下载 ' + item.name"
-                  title="下载"
-                  @click="download(fileURL(item.path, item.directory ? 'zip' : 'dl'))"
-                >
-                  <Download :size="17" /></button
-                ><button
-                  class="control icon-button"
-                  :aria-label="'分享 ' + item.name"
-                  title="分享"
-                  @click="fileShare([item])"
-                >
-                  <Link :size="17" />
-                </button>
-                <details class="more-menu" name="file-actions">
-                  <summary class="icon-button" :aria-label="item.name + ' 更多操作'">
-                    <MoreHorizontal :size="18" />
-                  </summary>
-                  <div class="menu-panel">
-                    <button class="control" @click="showDialog('rename', item)"><Pencil :size="15" />重命名</button
-                    ><button class="control" @click="chooseDestination(false, item)">
-                      <MoveRight :size="15" />移动到</button
-                    ><button class="control" @click="chooseDestination(true, item)">
-                      <Copy :size="15" />复制到</button
-                    ><button class="control danger" @click="showDialog('delete', item)">
-                      <Trash2 :size="15" />删除
-                    </button>
-                  </div>
-                </details>
-              </div>
-            </article>
-          </div>
-        </template>
-        <template v-else-if="tab === 'texts'">
-          <div class="section-heading">
-            <div>
-              <h1>
-                我的文本<span class="count-pill">{{ notes.length }}</span>
-              </h1>
-            </div>
-            <button class="control button" @click="newText"><Plus :size="19" />新建文本</button>
-          </div>
-          <p v-if="error" class="notice error">{{ error }}</p>
-          <div v-if="!notes.length && !loading && !error" class="empty-state quiet">
-            <span class="empty-icon"><AlignLeft :size="34" /></span>
-            <h2>{{ query ? '没有找到相关文本' : '暂无文本' }}</h2>
-          </div>
-          <div class="notes-grid">
-            <article v-for="note in noteCards" :key="note.id" class="note-card" :data-note-id="note.id">
-              <button class="control note-card-main" @click="openNote(note)">
-                <div
-                  v-if="note.previewHtml"
-                  class="note-preview rich-body"
-                  v-html="note.previewHtml"
-                />
-                <div v-else class="note-preview literal-preview">
-                  {{ note.excerpt || '暂无内容' }}
-                </div>
-              </button>
-              <footer>
-                <span>{{ formatDate(note.updated) }}</span
-                ><button
-                  class="control icon-button"
-                  title="分享文本"
-                  aria-label="分享文本"
-                  @click="shareTarget = { kind: 'note', noteId: note.id, title: '文本分享' }"
-                >
-                  <Link :size="16" /></button
-                ><button
-                  class="control icon-button"
-                  title="打开文本"
-                  aria-label="打开文本"
-                  @click="openNote(note)"
-                >
-                  <ChevronRight :size="17" />
-                </button>
-              </footer>
-            </article>
-          </div>
-        </template>
-        <template v-else-if="tab === 'shares'">
-          <div class="section-heading">
-            <div>
-              <h1>
-                我的分享<span class="count-pill">{{ shares.length }}</span>
-              </h1>
-            </div>
-          </div>
-          <p v-if="error" class="notice error">{{ error }}</p>
-          <div v-if="!visibleShares.length && !loading && !error" class="empty-state quiet">
-            <span class="empty-icon"><Link :size="34" /></span>
-            <h2>{{ query ? '没有找到相关分享' : '暂无分享' }}</h2>
-          </div>
-          <div v-if="visibleShares.length" class="share-list">
-            <article v-for="share in visibleShares" :key="share.id" class="share-item">
-              <span class="feature-icon"
-                ><FileText v-if="share.kind === 'note'" :size="22" /><Link v-else :size="22"
-              /></span>
-              <div class="share-info">
-                <div v-if="share.kind === 'note'" class="share-excerpt">
-                  {{ share.excerpt || '暂无内容' }}
-                </div>
-                <h3 v-else>{{ share.title }}</h3>
-                <p>
-                  {{ share.expires ? '有效期至 ' + formatDate(share.expires) : '永久有效'
-                  }}<span v-if="share.protected"> · 密码保护</span>
-                </p>
-              </div>
-              <span
-                class="status-pill"
-                :class="{ expired: share.expires && share.expires < Date.now() / 1000 }"
-                >{{
-                  share.expires && share.expires < Date.now() / 1000 ? '已过期' : '分享中'
-                }}</span
-              ><button
-                class="control icon-button"
-                aria-label="查看分享链接"
-                title="查看链接"
-                @click="shareTarget = { kind: share.kind, title: share.title, existing: share }"
-              >
-                <Link :size="18" /></button
-              ><button
-                class="control icon-button danger"
-                aria-label="取消分享"
-                title="取消分享"
-                @click="confirmRevoke(share)"
-              >
-                <X :size="18" />
-              </button>
-            </article>
-          </div>
-        </template>
+        <FilesView
+          v-if="tab === 'files'"
+          :key="user?.id"
+          v-model:selected="selected"
+          :files="files"
+          :path="path"
+          :query="query"
+          :error="error"
+          :loading="loading"
+          :positions="scrollPositions"
+          @open="navigate('files', $event)"
+          @choose="chooseUpload"
+          @action="showDialog"
+          @share="fileShare"
+          @refresh="load"
+          @notice="notify"
+        />
+        <NotesView
+          v-else-if="tab === 'texts'"
+          :notes="notes"
+          :query="query"
+          :loading="loading"
+          :error="error"
+          @create="newText"
+          @open="openNote"
+          @share="shareTarget = { kind: 'note', noteId: $event, title: '文本分享' }"
+        />
+        <SharesView
+          v-else-if="tab === 'shares'"
+          :shares="shares"
+          :query="query"
+          :loading="loading"
+          :error="error"
+          @open="shareTarget = { kind: $event.kind, title: $event.title, existing: $event }"
+          @revoke="confirmRevoke"
+        />
         <Transfers v-else @choose="chooseUpload()" @open="navigate('files', $event)" />
       </main>
     </div>
@@ -1050,19 +665,8 @@ onBeforeUnmount(() => {
       @close="profileOpen = false"
       @saved="profileSaved"
     />
-    <Modal v-if="moveFailure" title="移动未完成" :busy="movingFiles" @close="moveFailure = null">
-      <div class="form-body">
-        <p class="notice error" role="alert">{{ moveFailure.message }}</p>
-        <footer class="modal-footer">
-          <button class="control button secondary" @click="moveFailure = null">关闭</button
-          ><button class="control button" :disabled="movingFiles" @click="retryFileMove">重试</button>
-        </footer>
-      </div>
-    </Modal>
     <NoteEditor v-if="editorOpen" :note="editNote" @close="editorOpen = false" @saved="noteSaved" />
     <FloatingTransfers v-if="tab !== 'transfers'" @open="navigate('transfers', path)" />
-    <FilePreview v-if="playing?.previewKind" :file="playing" :items="sortedFiles" @change="playing = $event" @close="playing = null" />
-    <MediaPlayer v-else-if="playing" :file="playing" @close="playing = null" />
     <Modal v-if="viewNote" title="文本" wide @close="viewNote = null"
       ><div class="note-view-toolbar">
         <div class="button-row">
@@ -1075,7 +679,8 @@ onBeforeUnmount(() => {
             <Trash2 :size="17" /></button
           ><button class="control button secondary" @click="shareNote(viewNote)">
             <Link :size="16" />分享</button
-          ><button class="control button secondary" @click="beginEdit"><Pencil :size="16" />编辑</button
+          ><button class="control button secondary" @click="beginEdit">
+            <Pencil :size="16" />编辑</button
           ><button class="control button" @click="copyNote(viewNote)">
             <Check v-if="copiedNote === viewNote.id" :size="17" /><Copy v-else :size="17" />{{
               copiedNote === viewNote.id ? '已复制' : '复制内容'
@@ -1083,11 +688,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
-      <div
-        v-if="viewNote.kind === 'rich'"
-        class="rich-body saved-body"
-        v-html="cleanHTML(viewNote.html)"
-      />
+      <div v-if="viewNote.kind === 'rich'" class="rich-body saved-body" v-html="viewNote.html" />
       <pre v-else class="plain-body">{{ viewNote.text }}</pre>
       <footer class="modal-footer">
         <span class="muted">{{ viewNote.text.length.toLocaleString() }} 字符</span
@@ -1103,13 +704,6 @@ onBeforeUnmount(() => {
           if (tab === 'shares') load()
         }
       "
-    />
-    <FolderPicker
-      v-if="moveTarget"
-      v-bind="moveTarget"
-      @close="moveTarget = null"
-      @changed="filesRelocated"
-      @done="relocationDone"
     />
     <Modal v-if="dialog" :title="dialog.title" :busy="actionBusy" @close="dialog = null"
       ><form class="form-body" @submit.prevent="performAction">

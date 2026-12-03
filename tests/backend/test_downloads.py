@@ -138,8 +138,7 @@ def test_media_playback_range_and_share_access(client, name, mime, kind):
     content = bytes(range(256)) * 100
     upload(client, name, content)
     encoded = quote(name, safe='')
-    private_url = '/engine/files/' + encoded + '?play&user=owner'
-    assert client.get(private_url + '-other').status_code == 401
+    private_url = '/engine/files/' + encoded + '?play'
     for endpoint in ('/api/files', '/api/search?q=' + encoded):
         entry = next(i for i in client.get(endpoint).json()['items'] if i['name'] == name)
         assert entry['mediaKind'] == kind

@@ -9,9 +9,13 @@ import Modal from './Modal.vue'
 const props = defineProps<{ file: FileEntry; items: FileEntry[]; shareId?: string }>()
 const emit = defineEmits<{ close: []; change: [entry: FileEntry] }>()
 const url = computed(() => fileURL(props.file.path, 'preview', props.shareId))
-const images = computed(() => props.items.filter(item => item.previewKind === 'image'))
-const index = computed(() => images.value.findIndex(item => item.path === props.file.path))
-const zoom = ref(1), literal = ref(''), ready = ref(false), error = ref(''), copied = ref(false)
+const images = computed(() => props.items.filter((item) => item.previewKind === 'image'))
+const index = computed(() => images.value.findIndex((item) => item.path === props.file.path))
+const zoom = ref(1),
+  literal = ref(''),
+  ready = ref(false),
+  error = ref(''),
+  copied = ref(false)
 function step(direction: number) {
   const next = images.value[index.value + direction]
   if (index.value >= 0 && next) emit('change', next)
@@ -20,25 +24,33 @@ function keydown(event: KeyboardEvent) {
   if (event.key === 'ArrowLeft') step(-1)
   if (event.key === 'ArrowRight') step(1)
 }
-watch(url, async (value, _, cleanup) => {
-  const read = new AbortController()
-  cleanup(() => read.abort())
-  zoom.value = 1
-  literal.value = error.value = ''
-  copied.value = ready.value = false
-  if (props.file.previewKind !== 'text') return
-  try {
-    const r = await fetch(value, { signal: read.signal })
-    if (!r.ok) throw Error()
-    literal.value = await r.text()
-    ready.value = true
-  } catch { if (!read.signal.aborted) error.value = '无法读取预览，可下载原文件。' }
-}, { immediate: true })
+watch(
+  url,
+  async (value, _, cleanup) => {
+    const read = new AbortController()
+    cleanup(() => read.abort())
+    zoom.value = 1
+    literal.value = error.value = ''
+    copied.value = ready.value = false
+    if (props.file.previewKind !== 'text') return
+    try {
+      const r = await fetch(value, { signal: read.signal })
+      if (!r.ok) throw Error()
+      literal.value = await r.text()
+      ready.value = true
+    } catch {
+      if (!read.signal.aborted) error.value = '无法读取预览，可下载原文件。'
+    }
+  },
+  { immediate: true },
+)
 async function copy() {
   try {
     await copyText({ kind: 'plain', text: literal.value, html: '' })
     copied.value = true
-  } catch (e: any) { error.value = e.message }
+  } catch (e: any) {
+    error.value = e.message
+  }
 }
 onMounted(() => window.addEventListener('keydown', keydown))
 onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
@@ -47,19 +59,67 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
   <Modal :title="file.name" wide @close="emit('close')">
     <div class="preview-actions">
       <template v-if="file.previewKind === 'image'">
-        <button class="control icon-button" aria-label="上一张" :disabled="index <= 0" @click="step(-1)"><ArrowLeft :size="17" /></button>
-        <button class="control icon-button" aria-label="下一张" :disabled="index >= images.length - 1" @click="step(1)"><ArrowRight :size="17" /></button>
-        <button class="control icon-button" aria-label="缩小" :disabled="zoom <= 1" @click="zoom -= .5"><Minus :size="17"/></button>
-        <button class="control icon-button" aria-label="放大" :disabled="zoom >= 4" @click="zoom += .5"><Plus :size="17"/></button>
+        <button
+          class="control icon-button"
+          aria-label="上一张"
+          :disabled="index <= 0"
+          @click="step(-1)"
+        >
+          <ArrowLeft :size="17" />
+        </button>
+        <button
+          class="control icon-button"
+          aria-label="下一张"
+          :disabled="index >= images.length - 1"
+          @click="step(1)"
+        >
+          <ArrowRight :size="17" />
+        </button>
+        <button
+          class="control icon-button"
+          aria-label="缩小"
+          :disabled="zoom <= 1"
+          @click="zoom -= 0.5"
+        >
+          <Minus :size="17" />
+        </button>
+        <button
+          class="control icon-button"
+          aria-label="放大"
+          :disabled="zoom >= 4"
+          @click="zoom += 0.5"
+        >
+          <Plus :size="17" />
+        </button>
       </template>
-      <button v-if="file.previewKind === 'text'" class="control text-button" :disabled="!ready" @click="copy"><Copy :size="16"/>{{ copied ? '已复制' : '复制' }}</button>
-      <a class="text-button" :href="fileURL(file.path, 'dl', shareId)" download><Download :size="16"/>下载原文件</a>
+      <button
+        v-if="file.previewKind === 'text'"
+        class="control text-button"
+        :disabled="!ready"
+        @click="copy"
+      >
+        <Copy :size="16" />{{ copied ? '已复制' : '复制' }}
+      </button>
+      <a class="text-button" :href="fileURL(file.path, 'dl', shareId)" download
+        ><Download :size="16" />下载原文件</a
+      >
     </div>
     <p v-if="error" class="notice error">{{ error }}</p>
     <div v-else-if="file.previewKind === 'image'" class="image-preview">
-      <img :key="url" :src="url" :alt="file.name" :style="{ width: zoom * 100 + '%' }" @error="error = '无法读取图片，可下载原文件。'"/>
+      <img
+        :key="url"
+        :src="url"
+        :alt="file.name"
+        :style="{ width: zoom * 100 + '%' }"
+        @error="error = '无法读取图片，可下载原文件。'"
+      />
     </div>
-    <iframe v-else-if="file.previewKind === 'pdf'" class="pdf-preview" :src="url" :title="file.name" />
+    <iframe
+      v-else-if="file.previewKind === 'pdf'"
+      class="pdf-preview"
+      :src="url"
+      :title="file.name"
+    />
     <pre v-else class="text-preview">{{ ready ? literal : '正在读取…' }}</pre>
   </Modal>
 </template>

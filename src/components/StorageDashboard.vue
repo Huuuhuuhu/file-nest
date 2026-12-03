@@ -45,7 +45,9 @@ const displayLimit = computed(() => {
   return props.summary.unlimited ? '不限额' : size(props.summary.quota)
 })
 function syncLimit() {
-  limitGB.value = props.summary?.unlimited ? '0' : String(Number(((props.summary?.quota || 0) / GB).toPrecision(12)))
+  limitGB.value = props.summary?.unlimited
+    ? '0'
+    : String(Number(((props.summary?.quota || 0) / GB).toPrecision(12)))
   error.value = ''
 }
 watch(

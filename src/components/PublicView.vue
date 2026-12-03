@@ -13,7 +13,7 @@ import {
   AlertCircle,
 } from '@lucide/vue'
 import { api, post, fileURL, thumbURL, formatDate, download } from '../api'
-import { copyText, cleanHTML } from '../clipboard'
+import { copyText } from '../clipboard'
 import type { Share, Note, FileEntry } from '../types'
 import FilePreview from './FilePreview.vue'
 import { sortFiles } from '../format'
@@ -31,7 +31,12 @@ const share = ref<Share>(),
   loading = ref(true),
   error = ref(''),
   copied = ref(false)
-const crumbs = computed(() => path.value.split('/').filter(Boolean).map((name, i, parts) => ({name, path: parts.slice(0,i+1).join('/')})))
+const crumbs = computed(() =>
+  path.value
+    .split('/')
+    .filter(Boolean)
+    .map((name, i, parts) => ({ name, path: parts.slice(0, i + 1).join('/') })),
+)
 let version = 0
 async function load() {
   const sequence = ++version
@@ -55,7 +60,9 @@ async function load() {
 async function unlock() {
   loading.value = true
   try {
-    await post('/api/public/' + encodeURIComponent(props.id) + '/unlock', { password: password.value })
+    await post('/api/public/' + encodeURIComponent(props.id) + '/unlock', {
+      password: password.value,
+    })
     password.value = ''
     await load()
   } catch (err: any) {
@@ -82,7 +89,11 @@ function openItem(item: FileEntry) {
   else download(url(item))
 }
 function enter(next: string) {
-  history.pushState({}, '', location.pathname + (next ? '?' + new URLSearchParams({ path: next }) : ''))
+  history.pushState(
+    {},
+    '',
+    location.pathname + (next ? '?' + new URLSearchParams({ path: next }) : ''),
+  )
   path.value = next
   void load()
 }
@@ -91,7 +102,10 @@ function pop() {
   playing.value = null
   void load()
 }
-onMounted(() => { window.addEventListener('popstate', pop); void load() })
+onMounted(() => {
+  window.addEventListener('popstate', pop)
+  void load()
+})
 onBeforeUnmount(() => window.removeEventListener('popstate', pop))
 </script>
 <template>
@@ -148,19 +162,20 @@ onBeforeUnmount(() => window.removeEventListener('popstate', pop))
                 }}
               </button>
             </div>
-            <div
-              v-if="note.kind === 'rich'"
-              class="rich-body saved-body"
-              v-html="cleanHTML(note.html)"
-            />
+            <div v-if="note.kind === 'rich'" class="rich-body saved-body" v-html="note.html" />
             <pre v-else class="plain-body">{{ note.text }}</pre>
           </article>
           <section v-else class="public-files">
             <div class="public-file-toolbar">
               <nav v-if="path" class="breadcrumbs" aria-label="分享目录">
                 <button class="control" @click="enter('')">全部文件</button>
-                <template v-for="crumb in crumbs" :key="crumb.path"><ChevronRight :size="13"/><button class="control" @click="enter(crumb.path)">{{ crumb.name }}</button></template>
-              </nav><span v-else class="muted">{{ items.length }} 项内容</span
+                <template v-for="crumb in crumbs" :key="crumb.path"
+                  ><ChevronRight :size="13" /><button class="control" @click="enter(crumb.path)">
+                    {{ crumb.name }}
+                  </button></template
+                >
+              </nav>
+              <span v-else class="muted">{{ items.length }} 项内容</span
               ><button
                 v-if="items.length > 1 || items.some((i) => i.directory)"
                 class="control button secondary"
@@ -197,7 +212,14 @@ onBeforeUnmount(() => window.removeEventListener('popstate', pop))
         </template>
       </template>
     </main>
-    <FilePreview v-if="playing?.previewKind" :file="playing" :items="items" :share-id="id" @change="playing = $event" @close="playing = null" />
+    <FilePreview
+      v-if="playing?.previewKind"
+      :file="playing"
+      :items="items"
+      :share-id="id"
+      @change="playing = $event"
+      @close="playing = null"
+    />
     <MediaPlayer v-else-if="playing" :file="playing" :share-id="id" @close="playing = null" />
     <footer class="public-footer"><Layers :size="14" /> File Nest</footer>
   </div>

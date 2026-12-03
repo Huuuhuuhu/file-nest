@@ -4,7 +4,8 @@ const names = new Intl.Collator('zh-CN', { numeric: true })
 export function sortFiles(items: FileEntry[], key = 'name', ascending = true) {
   return [...items].sort((a, b) => {
     if (a.directory !== b.directory) return a.directory ? -1 : 1
-    const order = key === 'size' ? a.size - b.size : key === 'modified' ? a.modified - b.modified : 0
+    const order =
+      key === 'size' ? a.size - b.size : key === 'modified' ? a.modified - b.modified : 0
     return (order || names.compare(a.name, b.name)) * (ascending ? 1 : -1)
   })
 }

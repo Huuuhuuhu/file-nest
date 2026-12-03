@@ -1,4 +1,5 @@
-import { api, actingUserId } from './api'
+import { sessionSignal } from './composables/useSession'
+import { api } from './api'
 import type { FileEntry } from './types'
 
 export const parentPath = (path: string) => path.split('/').slice(0, -1).join('/')
@@ -26,11 +27,10 @@ export async function relocateFiles(
 ) {
   const invalid = destinationError(pending, destination)
   if (invalid) throw new Error(invalid)
-  const account = actingUserId()
-  const headers = { 'X-File-Nest-User': account }
+  const signal = sessionSignal()
   const listing = await api<{ items: FileEntry[] }>(
     '/api/files?path=' + encodeURIComponent(destination),
-    { headers },
+    { signal },
   )
   const names = new Set(listing.items.map((entry) => entry.name))
   for (const entry of pending) {
@@ -39,11 +39,10 @@ export async function relocateFiles(
     names.add(entry.name)
   }
   while (pending.length) {
-    if (actingUserId() !== account) throw new Error('账号已切换，请重新选择文件')
     const entry = pending[0]
     await api('/api/files/move', {
       method: 'POST',
-      headers,
+      signal,
       body: JSON.stringify({
         from: entry.path,
         to: [destination, entry.name].filter(Boolean).join('/'),

@@ -205,9 +205,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         session = store.lookup(request.cookies.get(COOKIE, ""), "owner")
         if not session:
             raise HTTPException(401, "请先登录")
-        expected = request.headers.get("x-file-nest-user")
-        if expected and expected != session["user_id"]:
-            raise HTTPException(401, "账号已在其他页面切换，请刷新后重试")
         return session
 
     def throttle(request: Request, key: str = "login"):
@@ -362,8 +359,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return session_response(request, store.session("owner", token, user_id=user_id), user=user)
 
     async def logout(request):
-        if request.headers.get("x-file-nest-user"):
-            owner(request)
         value = request.cookies.get(COOKIE, "")
         store.db.execute("DELETE FROM sessions WHERE id=?", (store.digest(value),))
         response = JSONResponse({"ok": True})
@@ -418,14 +413,43 @@ def create_app(settings: Settings | None = None) -> Starlette:
         storage_cache.invalidate(session["user_id"])
         return JSONResponse({"ok": True})
 
+    def literal_search(user_id, query):
+        root = account_root(settings.data, user_id)
+        needle = query.casefold()
+        pending, hits = [root], []
+        while pending:
+            try:
+                with os.scandir(pending.pop()) as entries:
+                    for entry in entries:
+                        if entry.name == ".hist" or entry.name.endswith(".PARTIAL"):
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(entry.path)
+                        elif needle in entry.name.casefold():
+                            relative = os.path.relpath(entry.path, root).replace(os.sep, "/")
+                            try:
+                                _, info = volume_file(settings.data, user_id, relative)
+                            except HTTPException:
+                                continue
+                            if stat.S_ISREG(info.st_mode):
+                                hits.append(file_entry(relative, info.st_size, int(info.st_mtime)))
+                                if len(hits) > 250:
+                                    return hits
+            except FileNotFoundError:
+                continue
+        return hits
+
     async def search(request):
         session = owner(request)
         query = request.query_params.get("q", "").strip()
         if not query or len(query) > 200:
             return JSONResponse({"items": []})
-        # Quote input for the engine's search syntax instead of executing raw operators.
-        escaped = query.replace('"', '').replace("\\", "")
-        r = checked(await engine.request("POST", engine_path(user_id=session["user_id"]) + "?srch", session["engine_token"], json={"q": 'name like "*' + escaped + '*"', "n": 250}))
+        # Copyparty LIKE has no literal escape for SQLite's % and _ wildcards.
+        if any(char in query for char in ('%', '_', '"', '*', '\\')):
+            items = await asyncio.to_thread(literal_search, session["user_id"], query)
+            return JSONResponse({"items": items[:250], "truncated": len(items) > 250})
+        r = checked(await engine.request("POST", engine_path(user_id=session["user_id"]) + "?srch", session["engine_token"],
+                                         json={"q": 'name like "*' + query + '*"', "n": 250}))
         items = []
         for item in r.json().get("hits", []):
             prefix = volume(session["user_id"]) + "/"
@@ -557,8 +581,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     async def owner_proxy(request):
         session = owner(request)
-        if "play" in request.query_params and request.query_params.get("user", session["user_id"]) != session["user_id"]:
-            raise HTTPException(401, "账号已在其他页面切换，请刷新后重试")
         path = safe_path(request.path_params.get("path", ""))
         trailing = request.url.path.endswith("/")
         url = engine_path(path, trailing, session["user_id"])
@@ -712,7 +734,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             store.db.execute("DELETE FROM shares WHERE note_id=?", (note_id,))
             store.db.execute("DELETE FROM notes WHERE id=?", (note_id,))
             directory = settings.data / "assets" / note_id
-            if re.fullmatch(r"[a-f0-9]{32}", note_id) and directory.is_dir():
+            if directory.is_dir():
                 shutil.rmtree(directory)
         return JSONResponse({"ok": True})
 

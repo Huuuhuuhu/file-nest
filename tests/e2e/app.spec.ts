@@ -713,17 +713,23 @@ test('responsive navigation, no overflow, passwords keep case, logout', async ({
   await expect(page.locator('.app-shell')).toBeVisible()
 })
 
-test('preview images and literal text in place, with a fallback on thumbnail failure', async ({ page }, info) => {
+test('preview images and literal text in place, with a fallback on thumbnail failure', async ({
+  page,
+}, info) => {
   const stem = '预览-' + Date.now()
-  const image = stem + '.png', note = stem + '.md'
-  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=', 'base64')
+  const image = stem + '.png',
+    note = stem + '.md'
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=',
+    'base64',
+  )
   await page.getByLabel('上传文件选择器').setInputFiles([
     { name: image, mimeType: 'image/png', buffer: png },
     { name: note, mimeType: 'text/plain', buffer: Buffer.from('# 标题\n<literal>') },
   ])
   await expect(page.locator('.transfer-capsule')).toContainText('上传完成')
   await expect(page.locator('.section-heading h1')).toContainText('全部文件')
-  await page.route('**/api/thumb/**', route => route.abort())
+  await page.route('**/api/thumb/**', (route) => route.abort())
   await page.getByLabel('网格视图').click()
   const row = page.locator('.file-row').filter({ hasText: image })
   await expect(row.locator('.file-icon svg')).toBeVisible()
@@ -737,6 +743,59 @@ test('preview images and literal text in place, with a fallback on thumbnail fai
   expect(await dialog.locator('pre').textContent()).toBe('# 标题\n<literal>')
   await dialog.getByRole('button', { name: '关闭' }).click()
   await page.getByRole('button', { name: '切换外观' }).click()
-  await expect(page.locator('html')).toHaveAttribute('data-theme','dark')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await page.screenshot({ path: info.outputPath('preview-grid-dark.png') })
+})
+
+test('large directories window rows, support range shortcuts and restore scroll', async ({
+  page,
+}) => {
+  const rows = Array.from({ length: 2400 }, (_, i) => {
+    const name = '目录-' + String(i).padStart(4, '0')
+    return { name, path: name, directory: true, size: 0, modified: 1700000000 }
+  })
+  await page.route('**/api/files?path=*', (route) => {
+    const path = new URL(route.request().url()).searchParams.get('path')
+    return route.fulfill({ json: { items: path ? [] : rows, path } })
+  })
+  await page.reload()
+  await expect(page.locator('.count-pill').first()).toHaveText('2400')
+  expect(await page.locator('.file-row').count()).toBeLessThan(60)
+  await page.getByLabel('选择 目录-0001', { exact: true }).click()
+  await page.getByLabel('选择 目录-0004', { exact: true }).click({ modifiers: ['Shift'] })
+  await expect(page.locator('.selection-bar')).toContainText('已选择 4 项')
+  await page.keyboard.press('Control+a')
+  await expect(page.locator('.selection-bar')).toContainText('已选择 2400 项')
+  await page.keyboard.press('Delete')
+  await expect(page.getByRole('dialog')).toContainText('2400 项')
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByText('取消选择', { exact: true }).click()
+  await page.getByLabel('选择 目录-0001', { exact: true }).click()
+  await page.keyboard.press('F2')
+  await expect(page.getByLabel('名称', { exact: true })).toHaveValue('目录-0001')
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await page.evaluate(() => window.scrollTo(0, 7800))
+  const folder = page.getByRole('button', { name: '打开文件夹 目录-0100', exact: true })
+  await folder.click()
+  await expect(page.locator('.workspace h1')).toContainText('目录-0100')
+  await page.keyboard.press('Backspace')
+  await expect(page.locator('.workspace h1')).toContainText('全部文件')
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(7000)
+})
+test('another tab follows logout and login in the same browser session', async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage()
+  await other.goto('/')
+  await expect(other.locator('.app-shell')).toBeVisible()
+  if ((page.viewportSize()?.width || 0) <= 740) await page.getByLabel('打开导航').click()
+  await page.getByLabel('退出登录').click()
+  await expect(other.getByLabel('访问密码', { exact: true })).toBeVisible()
+  await page.getByLabel('用户名', { exact: true }).fill('admin')
+  await page.getByLabel('访问密码', { exact: true }).fill(PASSWORD)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(other.locator('.app-shell')).toBeVisible()
+  loginCookies = await context.cookies()
+  await other.close()
 })
