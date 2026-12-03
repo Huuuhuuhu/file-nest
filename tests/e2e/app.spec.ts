@@ -96,12 +96,21 @@ test('opens and seeks a video on demand, including from a share', async ({
     data: { kind: 'files', paths: [name] },
   })
   const id = (await share.json()).id
-  const guest = await browser.newContext()
+  const guest = await browser.newContext({ viewport: page.viewportSize() })
   try {
     const sharedPage = await guest.newPage()
     await sharedPage.goto(new URL('/s/' + id, page.url()).href)
     await sharedPage.bringToFront()
-    await sharedPage.getByRole('button', { name: '播放 ' + name }).click()
+    const sharedOpen = sharedPage.getByRole('button', { name: '播放 ' + name })
+    const extraInset = await sharedOpen.evaluate((button) => {
+      const row = button.closest('.public-file')!
+      const iconLeft = button.querySelector('.file-icon')!.getBoundingClientRect().left
+      return (
+        iconLeft - row.getBoundingClientRect().left - parseFloat(getComputedStyle(row).paddingLeft)
+      )
+    })
+    expect(Math.abs(extraInset)).toBeLessThan(1)
+    await sharedOpen.click()
     const shared = sharedPage.getByRole('dialog', { name, exact: true })
     await expect(shared.locator('video')).toHaveAttribute(
       'src',
