@@ -9,11 +9,18 @@ import {
   FileImage,
   Film,
   Music2,
+  Play,
   Sheet,
 } from '@lucide/vue'
-const props = defineProps<{ name: string; directory?: boolean; size?: number }>()
+const props = defineProps<{
+  name: string
+  directory?: boolean
+  size?: number
+  mediaKind?: 'audio' | 'video'
+}>()
 const kind = computed(() => {
   if (props.directory) return { icon: Folder, color: 'folder' }
+  if (props.mediaKind) return { icon: Play, color: props.mediaKind }
   const ext = props.name.split('.').pop()?.toLowerCase() || ''
   if (/^(png|jpe?g|gif|webp|heic|avif|svg)$/.test(ext)) return { icon: FileImage, color: 'image' }
   if (/^(mp4|mov|mkv|webm|avi)$/.test(ext)) return { icon: Film, color: 'video' }

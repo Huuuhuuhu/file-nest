@@ -12,15 +12,17 @@ import {
   Link,
   AlertCircle,
 } from '@lucide/vue'
-import { api, post, encodePath, formatDate, download } from '../api'
+import { api, post, fileURL, formatDate, download } from '../api'
 import { copyText, cleanHTML } from '../clipboard'
 import type { Share, Note, FileEntry } from '../types'
 import FileIcon from './FileIcon.vue'
+import MediaPlayer from './MediaPlayer.vue'
 import { getHumanReadableFilesize as size } from '../vendor/quantum/filesizes.js'
 const props = defineProps<{ id: string }>()
 const share = ref<Share>(),
   note = ref<Note>(),
   items = ref<FileEntry[]>([]),
+  playing = ref<FileEntry | null>(null),
   path = ref(''),
   locked = ref(false),
   password = ref(''),
@@ -66,9 +68,12 @@ async function copy() {
   }
 }
 function url(item?: FileEntry) {
-  const encoded = encodePath(item?.path ?? path.value)
-  const directory = item?.directory ?? true
-  return '/shared/' + props.id + '/' + encoded + (directory ? (encoded ? '/' : '') + '?zip' : '?dl')
+  return fileURL(item?.path ?? path.value, !item || item.directory ? 'zip' : 'dl', props.id)
+}
+function openItem(item: FileEntry) {
+  if (item.directory) enter(item.path)
+  else if (item.mediaKind) playing.value = item
+  else download(url(item))
 }
 function enter(next: string) {
   path.value = next
@@ -156,13 +161,24 @@ onMounted(load)
             </div>
             <div v-if="!items.length" class="empty-state small"><p>这个文件夹是空的</p></div>
             <div v-for="item in items" :key="item.path" class="public-file">
-              <FileIcon :name="item.name" :directory="item.directory" /><button
-                class="file-name"
-                @click="item.directory ? enter(item.path) : download(url(item))"
+              <button
+                class="public-file-open"
+                :aria-label="item.mediaKind ? '播放 ' + item.name : undefined"
+                @click="openItem(item)"
               >
-                {{ item.name }}<ChevronRight v-if="item.directory" :size="16" /></button
+                <FileIcon
+                  :name="item.name"
+                  :directory="item.directory"
+                  :media-kind="item.mediaKind"
+                />
+                <span class="file-name">{{ item.name }}</span
+                ><ChevronRight v-if="item.directory" :size="16" /></button
               ><span class="muted">{{ item.directory ? '文件夹' : size(item.size) }}</span
-              ><button class="button secondary" @click="download(url(item))">
+              ><button
+                class="button secondary"
+                :aria-label="'下载 ' + item.name"
+                @click="download(url(item))"
+              >
                 <Download :size="17" /><span class="desktop-label">下载</span>
               </button>
             </div>
@@ -170,6 +186,7 @@ onMounted(load)
         </template>
       </template>
     </main>
+    <MediaPlayer v-if="playing" :file="playing" :share-id="id" @close="playing = null" />
     <footer class="public-footer"><Layers :size="14" /> File Nest</footer>
   </div>
 </template>

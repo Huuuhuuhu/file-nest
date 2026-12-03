@@ -39,6 +39,7 @@ import { getHumanReadableFilesize as size } from './vendor/quantum/filesizes.js'
 import LoadingSpinner from './vendor/quantum/LoadingSpinner.vue'
 import FileIcon from './components/FileIcon.vue'
 import Modal from './components/Modal.vue'
+import MediaPlayer from './components/MediaPlayer.vue'
 const NoteEditor = defineAsyncComponent(() => import('./components/NoteEditor.vue'))
 import ShareDialog from './components/ShareDialog.vue'
 import Transfers from './components/Transfers.vue'
@@ -83,6 +84,7 @@ const tab = ref<Tab>('files'),
   sort = ref('name'),
   ascending = ref(true)
 const files = ref<FileEntry[]>([]),
+  playing = ref<FileEntry | null>(null),
   notes = ref<NoteSummary[]>([]),
   shares = ref<Share[]>([]),
   selected = ref<Set<string>>(new Set())
@@ -305,6 +307,7 @@ function expired() {
   shares.value = []
   selected.value = new Set()
   viewNote.value = null
+  playing.value = null
   editorOpen.value = false
   shareTarget.value = null
   moveTarget.value = null
@@ -529,6 +532,7 @@ function keydown(e: KeyboardEvent) {
   }
 }
 function popstate() {
+  playing.value = null
   parseLocation()
   query.value = ''
   void load()
@@ -830,10 +834,11 @@ onBeforeUnmount(() => {
               @drop="item.directory && dropIntoFolder($event, item.path)"
             >
               <button
-                v-if="item.directory"
-                class="folder-open"
-                :aria-label="'打开文件夹 ' + item.name"
-                @click="navigate('files', item.path)"
+                v-if="item.directory || item.mediaKind"
+                class="entry-open"
+                :aria-label="(item.directory ? '打开文件夹 ' : '播放 ') + item.name"
+                :title="item.mediaKind ? '播放 ' + item.name : undefined"
+                @click="item.directory ? navigate('files', item.path) : (playing = item)"
               />
               <input
                 type="checkbox"
@@ -842,11 +847,19 @@ onBeforeUnmount(() => {
                 @change="toggle(item)"
               />
               <div class="file-identity">
-                <FileIcon :name="item.name" :directory="item.directory" :size="grid ? 32 : 23" />
+                <FileIcon
+                  :name="item.name"
+                  :directory="item.directory"
+                  :media-kind="item.mediaKind"
+                  :size="grid ? 32 : 23"
+                />
                 <div class="file-text">
-                  <span v-if="item.directory" class="file-name" :title="item.name">{{
-                    item.name
-                  }}</span>
+                  <span
+                    v-if="item.directory || item.mediaKind"
+                    class="file-name"
+                    :title="item.name"
+                    >{{ item.name }}</span
+                  >
                   <button
                     v-else
                     class="file-name"
@@ -869,7 +882,7 @@ onBeforeUnmount(() => {
                   class="icon-button"
                   :aria-label="'下载 ' + item.name"
                   title="下载"
-                  @click="download(fileURL(item.path, item.directory))"
+                  @click="download(fileURL(item.path, item.directory ? 'zip' : 'dl'))"
                 >
                   <Download :size="17" /></button
                 ><button
@@ -1040,6 +1053,7 @@ onBeforeUnmount(() => {
       </div>
     </Modal>
     <NoteEditor v-if="editorOpen" :note="editNote" @close="editorOpen = false" @saved="noteSaved" />
+    <MediaPlayer v-if="playing" :file="playing" @close="playing = null" />
     <Modal v-if="viewNote" title="文本" wide @close="viewNote = null"
       ><div class="note-view-toolbar">
         <div class="button-row">

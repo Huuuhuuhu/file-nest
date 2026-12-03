@@ -740,7 +740,7 @@ button {
 .file-row.selected {
   background: var(--blue-soft);
 }
-.folder-open {
+.entry-open {
   position: absolute;
   inset: 0;
   z-index: 1;
@@ -751,7 +751,7 @@ button {
   border-radius: inherit;
   background: transparent;
 }
-.folder-open:focus-visible {
+.entry-open:focus-visible {
   outline: 2px solid var(--primaryColor);
   outline-offset: -3px;
 }
@@ -1949,11 +1949,18 @@ button {
 .public-file:last-child {
   border-bottom: 0;
 }
-.public-file > .file-name {
+.public-file-open {
   flex: 1;
   display: flex;
-  justify-content: flex-start;
-  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  gap: inherit;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+}
+.public-file-open:hover .file-name {
+  color: var(--primaryColor);
 }
 .public-file > .muted {
   font-size: 11px;

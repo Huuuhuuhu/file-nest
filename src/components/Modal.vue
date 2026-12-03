@@ -15,6 +15,7 @@ onMounted(() => {
   document.body.style.overflow = 'hidden'
 })
 onBeforeUnmount(() => {
+  dialog.value?.close()
   document.body.style.overflow = ''
   previous?.focus()
 })

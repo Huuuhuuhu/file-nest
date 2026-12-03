@@ -40,8 +40,12 @@ export function post<T = any>(path: string, data: unknown = {}): Promise<T> {
   return api<T>(path, { method: 'POST', body: JSON.stringify(data) })
 }
 export const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/')
-export function fileURL(path: string, directory = false) {
-  return '/engine/files/' + encodePath(path) + (directory ? '/?zip' : '?dl')
+export function fileURL(path: string, mode: 'dl' | 'zip' | 'play' = 'dl', shareId?: string) {
+  const base = shareId ? '/shared/' + encodeURIComponent(shareId) + '/' : '/engine/files/'
+  // Native media requests carry cookies but cannot set our acting-user header.
+  const account =
+    mode === 'play' && !shareId && actingUser ? '&user=' + encodeURIComponent(actingUser) : ''
+  return base + encodePath(path) + (mode === 'zip' && path ? '/' : '') + '?' + mode + account
 }
 export function download(url: string) {
   const a = document.createElement('a')

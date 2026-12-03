@@ -14,8 +14,8 @@ from pathlib import PurePosixPath
 from urllib.parse import quote, unquote
 
 import httpx
+from anyio import CancelScope
 from starlette.applications import Starlette
-from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -43,6 +43,13 @@ DOWNLOAD_TYPES = {
     ".azw3": "application/vnd.amazon.mobi8-ebook",
     ".zip": "application/zip",
 }
+MEDIA_TYPES = {
+    ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm",
+    ".mov": "video/quicktime", ".mkv": "video/x-matroska", ".ogv": "video/ogg",
+    ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".m4b": "audio/mp4",
+    ".aac": "audio/aac", ".wav": "audio/wav", ".flac": "audio/flac",
+    ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".weba": "audio/webm",
+}
 
 
 async def body(request: Request, limit: int = MAX_JSON) -> dict:
@@ -60,14 +67,37 @@ async def body(request: Request, limit: int = MAX_JSON) -> dict:
         raise HTTPException(400, "请求格式无效")
 
 
+def file_entry(path: str, size: int, modified: int, directory: bool = False) -> dict:
+    name = path.rsplit("/", 1)[-1]
+    entry = {"name": name, "path": path, "size": size, "modified": modified, "directory": directory}
+    if not directory and (mime := MEDIA_TYPES.get(PurePosixPath(name).suffix.lower())):
+        entry["mediaKind"] = mime.split("/", 1)[0]
+    return entry
+
+
 def listing(data: dict, parent: str = "") -> list[dict]:
     result = []
     for group, directory in (("dirs", True), ("files", False)):
         for item in data.get(group, []):
             name = item.get("name") or unquote(item["href"].split("?", 1)[0]).rstrip("/")
             name = name.rsplit("/", 1)[-1]
-            result.append({"name": name, "directory": directory, "size": item.get("sz", 0), "modified": item.get("ts", 0), "path": "/".join(filter(None, (parent.strip("/"), name)))})
+            path = "/".join(filter(None, (parent.strip("/"), name)))
+            result.append(file_entry(path, item.get("sz", 0), item.get("ts", 0), directory))
     return result
+
+
+class EngineStream(StreamingResponse):
+    def __init__(self, upstream: httpx.Response, **kwargs):
+        self.upstream = upstream
+        super().__init__(upstream.aiter_raw(), status_code=upstream.status_code, **kwargs)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # Seeks and closing a player routinely cancel a response mid-stream.
+            with CancelScope(shield=True):
+                await self.upstream.aclose()
 
 
 class SecurityHeaders(BaseHTTPMiddleware):
@@ -332,10 +362,21 @@ def create_app(settings: Settings | None = None) -> Starlette:
             if not raw_path.startswith(prefix):
                 continue
             path = raw_path.removeprefix(prefix)
-            items.append({"name": path.rsplit("/", 1)[-1], "path": path, "size": item.get("sz", 0), "modified": item.get("ts", 0), "directory": False})
+            items.append(file_entry(path, item.get("sz", 0), item.get("ts", 0)))
         return JSONResponse({"items": items, "truncated": len(items) >= 250})
 
-    async def proxy(request, upstream: str, token: str = "", download: bool = False):
+    async def proxy(request, upstream: str, token: str = ""):
+        reading = request.method in ("GET", "HEAD")
+        playback_type = None
+        if reading:
+            archive = "zip" in request.query_params
+            suffix = PurePosixPath(unquote(upstream)).suffix.lower()
+            if "play" in request.query_params:
+                playback_type = MEDIA_TYPES.get(suffix)
+                if not playback_type or archive or upstream.endswith("/"):
+                    raise HTTPException(415, "此文件不支持在线播放")
+            # Request the raw file, including for playback. Never forward engine UI options.
+            upstream += "?zip" if archive else "?dl"
         await engine.ensure_ready()
         headers = {"Cookie": "", "PW": token}
         for key in ("range", "if-range", "content-type", "content-length", "x-up2k-hash", "x-up2k-wark", "x-up2k-subc"):
@@ -350,15 +391,22 @@ def create_app(settings: Settings | None = None) -> Starlette:
             raise HTTPException(502, "传输暂时中断，请重试")
         if response.status_code >= 400:
             await response.aclose()
-            raise HTTPException(response.status_code, "传输失败，内容可能已失效或没有访问权限")
+            error_headers = {}
+            if response.status_code == 416 and "content-range" in response.headers:
+                error_headers["Content-Range"] = response.headers["content-range"]
+            raise HTTPException(response.status_code, "传输失败，内容可能已失效或没有访问权限", headers=error_headers)
         outgoing = {k: v for k, v in response.headers.items() if k.lower() in {"content-type", "content-length", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified"}}
-        if download:
-            path, _, query = upstream.partition("?")
-            suffix = PurePosixPath(unquote(path)).suffix.lower()
-            outgoing["content-type"] = "application/zip" if query == "zip" else DOWNLOAD_TYPES.get(suffix, "application/octet-stream")
+        if playback_type:
+            # A directory can also end in .mp4. Only a real ?dl file carries attachment metadata.
+            if response.status_code not in (200, 206) or not outgoing.get("content-disposition", "").startswith("attachment"):
+                await response.aclose()
+                raise HTTPException(415, "此文件不支持在线播放")
+            outgoing.update({"content-type": playback_type, "content-disposition": "inline", "x-accel-buffering": "no"})
+        elif reading:
+            outgoing["content-type"] = "application/zip" if archive else DOWNLOAD_TYPES.get(suffix, "application/octet-stream")
             if "content-disposition" not in outgoing:
                 outgoing["content-disposition"] = "attachment"
-            elif "?zip" not in upstream:
+            elif not archive:
                 # Keep the RFC 5987 UTF-8 name. Older WebKit ports otherwise choose
                 # Copyparty's lossy ASCII fallback instead of the Unicode URL name.
                 # Legacy Android ignores filename* and uses that same URL name;
@@ -366,7 +414,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 extended = re.search(r"filename\*=([^;]+)", outgoing["content-disposition"], re.I)
                 if extended:
                     outgoing["content-disposition"] = "attachment; filename*=" + extended[1]
-        return StreamingResponse(response.aiter_raw(), status_code=response.status_code, headers=outgoing, background=BackgroundTask(response.aclose))
+        return EngineStream(response, headers=outgoing)
 
     async def archive(request):
         session = owner(request)
@@ -398,10 +446,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if response.status_code >= 400:
             await response.aclose()
             raise HTTPException(response.status_code, "打包下载失败，请重新选择内容")
-        return StreamingResponse(response.aiter_raw(), media_type="application/zip", headers={"Content-Disposition": "attachment; filename=File-Nest.zip"}, background=BackgroundTask(response.aclose))
+        return EngineStream(response, media_type="application/zip", headers={"Content-Disposition": "attachment; filename=File-Nest.zip"})
 
     async def owner_proxy(request):
         session = owner(request)
+        if "play" in request.query_params and request.query_params.get("user", session["user_id"]) != session["user_id"]:
+            raise HTTPException(401, "账号已在其他页面切换，请刷新后重试")
         path = safe_path(request.path_params.get("path", ""))
         trailing = request.url.path.endswith("/")
         url = engine_path(path, trailing, session["user_id"])
@@ -443,11 +493,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 raise HTTPException(502, "上传服务返回了无效路径")
             result["purl"] = "/files/" + result["purl"][len(prefix):]
             return JSONResponse(result)
-        params = request.query_params
-        if request.method in ("GET", "HEAD"):
-            # All file reads are downloads. No uploaded HTML, preview or engine UI execution.
-            url += "?zip" if "zip" in params else "?dl"
-        return await proxy(request, url, session["engine_token"], request.method in ("GET", "HEAD"))
+        return await proxy(request, url, session["engine_token"])
 
     def note_by_id(note_id, user_id):
         if not isinstance(note_id, str) or not re.fullmatch(r"[a-f0-9]{32}", note_id):
@@ -636,8 +682,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         url = "/s/" + share["id"] + "/" + quote(path, safe="/")
         if request.url.path.endswith("/") and path:
             url += "/"
-        url += "?zip" if "zip" in request.query_params else "?dl"
-        return await proxy(request, url, download=True)
+        return await proxy(request, url)
 
     async def index(request):
         path = settings.dist / "index.html"

@@ -126,3 +126,68 @@ def test_password_protected_book_download_requires_unlock(client):
         client.cookies.clear()
         client.cookies.update(cookies)
         client.delete('/api/shares/' + share['id'])
+
+
+@pytest.mark.parametrize('name,mime,kind', [
+    ('片段 #1.MP4', 'video/mp4', 'video'), ('录音 100%.m4a', 'audio/mp4', 'audio'),
+])
+def test_media_playback_range_and_share_access(client, name, mime, kind):
+    content = bytes(range(256)) * 100
+    upload(client, name, content)
+    encoded = quote(name, safe='')
+    private_url = '/engine/files/' + encoded + '?play&user=owner'
+    assert client.get(private_url + '-other').status_code == 401
+    for endpoint in ('/api/files', '/api/search?q=' + encoded):
+        entry = next(i for i in client.get(endpoint).json()['items'] if i['name'] == name)
+        assert entry['mediaKind'] == kind
+    share = client.post('/api/shares', json={'kind': 'files', 'paths': [name], 'password': 'Playback-Test'}).json()
+    public_url = f"/shared/{share['id']}/{encoded}?play"
+    cookies = dict(client.cookies)
+    try:
+        for url in (private_url, public_url):
+            if url == public_url:
+                client.cookies.clear()
+                assert client.head(private_url).status_code == 401
+                assert client.get(public_url, headers={'Range': 'bytes=0-1'}).status_code == 401
+                assert client.post(f"/api/public/{share['id']}/unlock", json={'password': 'Playback-Test'}).is_success
+                assert client.get(f"/api/public/{share['id']}").json()['items'][0]['mediaKind'] == kind
+                assert client.head(f"/shared/{share['id']}/unshared.mp4?play").status_code in (403, 404)
+            head = client.head(url)
+            assert head.status_code == 200 and head.content == b''
+            assert head.headers['accept-ranges'] == 'bytes'
+            assert head.headers['content-length'] == str(len(content))
+            for spec, start, end in [('0-1', 0, 1), ('12000-12063', 12000, 12063), ('-8', len(content)-8, len(content)-1)]:
+                part = client.get(url, headers={'Range': 'bytes=' + spec})
+                assert part.status_code == 206 and part.content == content[start:end + 1]
+                assert part.headers['content-type'] == mime
+                assert part.headers['content-disposition'] == 'inline'
+                assert part.headers['content-range'] == f'bytes {start}-{end}/{len(content)}'
+                assert part.headers['content-length'] == str(end - start + 1)
+                assert part.headers['x-content-type-options'] == 'nosniff'
+                assert part.headers['cache-control'] == 'no-store'
+            invalid = client.get(url, headers={'Range': f'bytes={len(content)}-'})
+            assert invalid.status_code == 416 and invalid.headers['content-range'] == f'bytes */{len(content)}'
+            assert client.get(url).content == content
+            assert client.head(url.split('?')[0] + '?dl').headers['content-disposition'].startswith('attachment')
+        client.app.state.store.db.execute('UPDATE shares SET expires=1 WHERE id=?', (share['id'],))
+        assert client.head(public_url).status_code == 404
+    finally:
+        client.cookies.clear()
+        client.cookies.update(cookies)
+        assert client.delete('/api/shares/' + share['id']).is_success
+    assert client.get(public_url).status_code == 404
+
+
+def test_playback_only_serves_media_files(client):
+    folder = 'album.mp4'
+    assert client.post('/api/files/mkdir', json={'name': folder}).is_success
+    upload(client, 'cover.svg', b'<svg/>', folder + '/')
+    share = client.post('/api/shares', json={'kind': 'files', 'paths': [folder + '/']}).json()
+    for url in ('/engine/files/album.mp4/cover.svg', f"/shared/{share['id']}/cover.svg"):
+        assert client.get(url + '?play').status_code == 415
+        assert client.get(url + '?dl').headers['content-disposition'].startswith('attachment')
+    for target in ('album.mp4/?play', 'album.mp4?play', 'album.mp4?play&zip'):
+        assert client.get('/engine/files/' + target).status_code == 415
+    entry = next(i for i in client.get('/api/files').json()['items'] if i['name'] == folder)
+    assert entry['directory'] and 'mediaKind' not in entry
+    assert client.delete('/api/shares/' + share['id']).is_success

@@ -1,5 +1,6 @@
-import { test, expect, type BrowserContext } from '@playwright/test'
+import { test, expect, type BrowserContext, type Locator } from '@playwright/test'
 import { randomFillSync } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 const PASSWORD = 'Browser-Test_Aa:9m-Qz'
 const headers = { 'X-File-Nest': '1' }
 let loginCookies: Awaited<ReturnType<BrowserContext['cookies']>> = []
@@ -20,6 +21,120 @@ test.beforeEach(async ({ page, context }) => {
   await context.addCookies(loginCookies)
   await page.goto('/')
   await expect(page.locator('.app-shell')).toBeVisible()
+})
+
+async function checkSampleVideo(dialog: Locator, browserName: string) {
+  const video = dialog.locator('video')
+  const state = () =>
+    video.evaluate((v: HTMLVideoElement) =>
+      v.error ? 'failed' : Number.isFinite(v.duration) ? 'ready' : 'loading',
+    )
+  await expect.poll(state).not.toBe('loading')
+  if ((await state()) === 'failed') {
+    // The native H.264 decoder is optional in the Windows WebKit test port.
+    expect([process.platform, browserName]).toEqual(['win32', 'webkit'])
+    await expect(dialog.getByRole('link', { name: '下载原文件' })).toBeVisible()
+    return false
+  }
+  expect(await video.evaluate((v: HTMLVideoElement) => v.duration)).toBe(4)
+  return true
+}
+
+test('opens and seeks a video on demand, including from a share', async ({
+  page,
+  browserName,
+  browser,
+}) => {
+  test.setTimeout(90000)
+  const name = `片段 #1-${browserName}-${Date.now()}.mp4`
+  const sample = readFileSync('tests/fixtures/playback.mp4')
+  const requests: string[] = []
+  page.on('request', (r) => {
+    if (new URL(r.url()).searchParams.has('play')) requests.push(r.url())
+  })
+  await page.getByLabel('上传文件选择器').setInputFiles({
+    name,
+    mimeType: 'video/mp4',
+    buffer: sample,
+  })
+  const task = page.locator('.transfer-item').filter({ hasText: name })
+  await expect(task).toContainText('上传完成')
+  await task.getByRole('button', { name: '打开所在文件夹' }).click()
+  const open = page.getByRole('button', { name: '播放 ' + name, exact: true })
+  await expect(open).toBeVisible()
+  expect(requests).toHaveLength(0)
+  await open.focus()
+  await open.press('Enter')
+  const dialog = page.getByRole('dialog', { name, exact: true })
+  const video = dialog.locator('video')
+  await expect(video).toHaveAttribute('playsinline', '')
+  if (await checkSampleVideo(dialog, browserName)) {
+    if (browserName === 'chromium')
+      expect(await video.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBe(112)
+    await video.evaluate((v: HTMLVideoElement) => {
+      v.pause()
+      v.currentTime = 2
+    })
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => !v.seeking && v.currentTime))
+      .toBe(2)
+    await video.evaluate((v: HTMLVideoElement) => v.play())
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(2)
+  }
+  const element = await video.elementHandle()
+  await dialog.getByRole('button', { name: '关闭' }).click()
+  expect(await element!.evaluate((v: HTMLVideoElement) => v.paused && !v.hasAttribute('src'))).toBe(
+    true,
+  )
+  await expect(open).toBeFocused()
+  if (browserName === 'chromium') expect(requests.length).toBeGreaterThan(0)
+
+  const share = await page.request.post('/api/shares', {
+    headers,
+    data: { kind: 'files', paths: [name] },
+  })
+  const id = (await share.json()).id
+  const guest = await browser.newContext()
+  try {
+    const sharedPage = await guest.newPage()
+    await sharedPage.goto(new URL('/s/' + id, page.url()).href)
+    await sharedPage.bringToFront()
+    await sharedPage.getByRole('button', { name: '播放 ' + name }).click()
+    const shared = sharedPage.getByRole('dialog', { name, exact: true })
+    await expect(shared.locator('video')).toHaveAttribute(
+      'src',
+      '/shared/' + id + '/' + encodeURIComponent(name) + '?play',
+    )
+    await checkSampleVideo(shared, browserName)
+  } finally {
+    await guest.close()
+    await page.request.delete('/api/shares/' + id, { headers })
+  }
+})
+
+test('offers the original download when an audio file cannot be decoded', async ({
+  page,
+  browserName,
+}) => {
+  const name = `损坏的录音-${browserName}.mp3`
+  await page.getByLabel('上传文件选择器').setInputFiles({
+    name,
+    mimeType: 'audio/mpeg',
+    buffer: Buffer.from('invalid audio'),
+  })
+  const task = page.locator('.transfer-item').filter({ hasText: name })
+  await expect(task).toContainText('上传完成')
+  await task.getByRole('button', { name: '打开所在文件夹' }).click()
+  await page.getByRole('button', { name: '播放 ' + name }).click()
+  const dialog = page.getByRole('dialog', { name, exact: true })
+  await expect(dialog.locator('audio')).toHaveCount(1)
+  const original = dialog.getByRole('link', { name: '下载原文件' })
+  await expect(original).toBeVisible()
+  const downloaded = page.waitForEvent('download')
+  await original.click()
+  expect((await downloaded).suggestedFilename()).toBe(name)
 })
 
 test('duplicate uploads retain numbered copies and show handshake preparation', async ({

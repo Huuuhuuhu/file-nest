@@ -8,6 +8,7 @@ export interface FileEntry {
   name: string
   path: string
   directory: boolean
+  mediaKind?: 'audio' | 'video'
   size: number
   modified: number
 }
