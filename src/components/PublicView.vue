@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
 import {
   Layers,
   LockKeyhole,
@@ -12,44 +12,50 @@ import {
   Link,
   AlertCircle,
 } from '@lucide/vue'
-import { api, post, fileURL, formatDate, download } from '../api'
+import { api, post, fileURL, thumbURL, formatDate, download } from '../api'
 import { copyText, cleanHTML } from '../clipboard'
 import type { Share, Note, FileEntry } from '../types'
+import FilePreview from './FilePreview.vue'
+import { sortFiles } from '../format'
 import FileIcon from './FileIcon.vue'
 import MediaPlayer from './MediaPlayer.vue'
-import { getHumanReadableFilesize as size } from '../vendor/quantum/filesizes.js'
+import { size } from '../format'
 const props = defineProps<{ id: string }>()
 const share = ref<Share>(),
   note = ref<Note>(),
   items = ref<FileEntry[]>([]),
   playing = ref<FileEntry | null>(null),
-  path = ref(''),
+  path = ref(new URLSearchParams(location.search).get('path') || ''),
   locked = ref(false),
   password = ref(''),
   loading = ref(true),
   error = ref(''),
   copied = ref(false)
+const crumbs = computed(() => path.value.split('/').filter(Boolean).map((name, i, parts) => ({name, path: parts.slice(0,i+1).join('/')})))
+let version = 0
 async function load() {
+  const sequence = ++version
   loading.value = true
   error.value = ''
   try {
     const data = await api(
       '/api/public/' + encodeURIComponent(props.id) + '?path=' + encodeURIComponent(path.value),
     )
+    if (version !== sequence) return
     share.value = data.share
     note.value = data.note
-    items.value = data.items || []
+    items.value = sortFiles(data.items || [])
     locked.value = !!data.locked
   } catch (err: any) {
-    error.value = err.message
+    if (version === sequence) error.value = err.message
   } finally {
-    loading.value = false
+    if (version === sequence) loading.value = false
   }
 }
 async function unlock() {
   loading.value = true
   try {
-    await post('/api/public/' + props.id + '/unlock', { password: password.value })
+    await post('/api/public/' + encodeURIComponent(props.id) + '/unlock', { password: password.value })
     password.value = ''
     await load()
   } catch (err: any) {
@@ -72,14 +78,21 @@ function url(item?: FileEntry) {
 }
 function openItem(item: FileEntry) {
   if (item.directory) enter(item.path)
-  else if (item.mediaKind) playing.value = item
+  else if (item.mediaKind || item.previewKind) playing.value = item
   else download(url(item))
 }
 function enter(next: string) {
+  history.pushState({}, '', location.pathname + (next ? '?' + new URLSearchParams({ path: next }) : ''))
   path.value = next
   void load()
 }
-onMounted(load)
+function pop() {
+  path.value = new URLSearchParams(location.search).get('path') || ''
+  playing.value = null
+  void load()
+}
+onMounted(() => { window.addEventListener('popstate', pop); void load() })
+onBeforeUnmount(() => window.removeEventListener('popstate', pop))
 </script>
 <template>
   <div class="public-shell">
@@ -121,7 +134,7 @@ onMounted(load)
             required
           />
           <p v-if="error" class="notice error" role="alert">{{ error }}</p>
-          <button class="button" :disabled="loading">
+          <button class="control button" :disabled="loading">
             {{ loading ? '正在验证…' : '打开分享' }}
           </button>
         </form>
@@ -129,7 +142,7 @@ onMounted(load)
           <p v-if="error" class="notice error" role="alert">{{ error }}</p>
           <article v-if="note" class="public-note">
             <div class="note-view-toolbar">
-              <button class="button" @click="copy">
+              <button class="control button" @click="copy">
                 <Check v-if="copied" :size="17" /><Copy v-else :size="17" />{{
                   copied ? '已复制' : '复制内容'
                 }}
@@ -144,16 +157,13 @@ onMounted(load)
           </article>
           <section v-else class="public-files">
             <div class="public-file-toolbar">
-              <button
-                v-if="path"
-                class="text-button"
-                @click="enter(path.split('/').slice(0, -1).join('/'))"
-              >
-                <ArrowLeft :size="16" />上一级</button
-              ><span v-else class="muted">{{ items.length }} 项内容</span
+              <nav v-if="path" class="breadcrumbs" aria-label="分享目录">
+                <button class="control" @click="enter('')">全部文件</button>
+                <template v-for="crumb in crumbs" :key="crumb.path"><ChevronRight :size="13"/><button class="control" @click="enter(crumb.path)">{{ crumb.name }}</button></template>
+              </nav><span v-else class="muted">{{ items.length }} 项内容</span
               ><button
                 v-if="items.length > 1 || items.some((i) => i.directory)"
-                class="button secondary"
+                class="control button secondary"
                 @click="download(url())"
               >
                 <Download :size="17" />打包下载
@@ -162,7 +172,7 @@ onMounted(load)
             <div v-if="!items.length" class="empty-state small"><p>这个文件夹是空的</p></div>
             <div v-for="item in items" :key="item.path" class="public-file">
               <button
-                class="public-file-open"
+                class="control public-file-open"
                 :aria-label="item.mediaKind ? '播放 ' + item.name : undefined"
                 @click="openItem(item)"
               >
@@ -170,12 +180,13 @@ onMounted(load)
                   :name="item.name"
                   :directory="item.directory"
                   :media-kind="item.mediaKind"
+                  :thumb="thumbURL(item, id)"
                 />
                 <span class="file-name">{{ item.name }}</span
                 ><ChevronRight v-if="item.directory" :size="16" /></button
               ><span class="muted">{{ item.directory ? '文件夹' : size(item.size) }}</span
               ><button
-                class="button secondary"
+                class="control button secondary"
                 :aria-label="'下载 ' + item.name"
                 @click="download(url(item))"
               >
@@ -186,7 +197,8 @@ onMounted(load)
         </template>
       </template>
     </main>
-    <MediaPlayer v-if="playing" :file="playing" :share-id="id" @close="playing = null" />
+    <FilePreview v-if="playing?.previewKind" :file="playing" :items="items" :share-id="id" @change="playing = $event" @close="playing = null" />
+    <MediaPlayer v-else-if="playing" :file="playing" :share-id="id" @close="playing = null" />
     <footer class="public-footer"><Layers :size="14" /> File Nest</footer>
   </div>
 </template>

@@ -31,14 +31,16 @@ import {
   UploadCloud,
   AlignLeft,
 } from '@lucide/vue'
-import { api, post, fileURL, formatDate, download, setActingUser } from './api'
+import { api, post, fileURL, thumbURL, formatDate, download, setActingUser } from './api'
 import type { FileEntry, Note, NoteSummary, Share, StorageSummary, User } from './types'
 import { addUploads, ensureDirectory, clearDirectoryCache, restoreUploads, uploads, resetUploads } from './up2k'
 import { copyText, cleanHTML } from './clipboard'
-import { getHumanReadableFilesize as size } from './vendor/quantum/filesizes.js'
+import { size, sortFiles } from './format'
 import LoadingSpinner from './vendor/quantum/LoadingSpinner.vue'
 import FileIcon from './components/FileIcon.vue'
 import Modal from './components/Modal.vue'
+import FilePreview from './components/FilePreview.vue'
+import FloatingTransfers from './components/FloatingTransfers.vue'
 import MediaPlayer from './components/MediaPlayer.vue'
 const NoteEditor = defineAsyncComponent(() => import('./components/NoteEditor.vue'))
 import ShareDialog from './components/ShareDialog.vue'
@@ -151,6 +153,7 @@ watch(
   theme,
   (value) => {
     document.documentElement.dataset.theme = value
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim())
     try {
       localStorage.setItem('file-nest:theme', value)
     } catch {}
@@ -169,18 +172,8 @@ const breadcrumbs = computed(() =>
     .filter(Boolean)
     .map((name, i, parts) => ({ name, path: parts.slice(0, i + 1).join('/') })),
 )
-const sortedFiles = computed(() =>
-  [...files.value].sort((a, b) => {
-    if (a.directory !== b.directory) return a.directory ? -1 : 1
-    const value =
-      sort.value === 'name'
-        ? a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
-        : sort.value === 'size'
-          ? a.size - b.size
-          : a.modified - b.modified
-    return ascending.value ? value : -value
-  }),
-)
+const sortedFiles = computed(() => sortFiles(files.value, sort.value, ascending.value))
+const noteCards = computed(() => notes.value.map(note => ({ ...note, previewHtml: cleanHTML(note.previewHtml, true) })))
 const allSelected = computed(
   () => files.value.length > 0 && files.value.every((f) => selected.value.has(f.path)),
 )
@@ -323,7 +316,6 @@ function picked(event: Event) {
   if (input.files?.length) {
     addUploads(Array.from(input.files), path.value)
     notify(`已添加 ${input.files.length} 个上传任务`)
-    navigate('transfers', path.value)
   }
   input.value = ''
 }
@@ -489,7 +481,6 @@ async function drop(event: DragEvent) {
     if (account !== user.value?.id) return
     if (result.files.length) {
       addUploads(result.files, destination)
-      navigate('transfers', destination)
       notify(`已添加 ${result.files.length} 个上传任务`)
     } else if (result.directories.length) {
       clearDirectoryCache()
@@ -526,6 +517,13 @@ function keydown(e: KeyboardEvent) {
     searchInput.value.select()
   }
 }
+function closeMenus(event: Event) {
+  if (event instanceof KeyboardEvent && event.key !== 'Escape') return
+  const element = event.target as HTMLElement
+  for (const menu of document.querySelectorAll<HTMLDetailsElement>('.more-menu[open]')) {
+    if (event instanceof KeyboardEvent || !menu.contains(element) || element.closest('button')) menu.open = false
+  }
+}
 function popstate() {
   playing.value = null
   parseLocation()
@@ -560,12 +558,16 @@ onMounted(async () => {
     booting.value = false
   }
   window.addEventListener('keydown', keydown, { capture: true })
+  document.addEventListener('click', closeMenus)
+  document.addEventListener('keydown', closeMenus)
   window.addEventListener('popstate', popstate)
   window.addEventListener('session-expired', expired)
   window.addEventListener('upload-complete', uploadDone)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', keydown, { capture: true })
+  document.removeEventListener('click', closeMenus)
+  document.removeEventListener('keydown', closeMenus)
   window.removeEventListener('popstate', popstate)
   window.removeEventListener('session-expired', expired)
   window.removeEventListener('upload-complete', uploadDone)
@@ -603,7 +605,7 @@ onBeforeUnmount(() => {
   >
     <button
       v-if="mobileNav"
-      class="nav-backdrop"
+      class="control nav-backdrop"
       aria-label="关闭导航"
       @click="mobileNav = false"
     />
@@ -612,7 +614,7 @@ onBeforeUnmount(() => {
         ><span class="brand-mark"><Layers :size="24" /></span><span>File Nest</span></a
       >
       <nav aria-label="主导航">
-        <button
+        <button class="control"
           v-for="item in tabs"
           :key="item.id"
           :class="{ active: tab === item.id }"
@@ -638,10 +640,10 @@ onBeforeUnmount(() => {
           "
         />
         <div class="account-row">
-          <button class="account-profile" @click="profileOpen = true">
+          <button class="control account-profile" @click="profileOpen = true">
             <Avatar :src="avatarURL" /><strong>{{ user?.username }}</strong>
           </button>
-          <button class="icon-button" title="退出登录" aria-label="退出登录" @click="logout">
+          <button class="control icon-button" title="退出登录" aria-label="退出登录" @click="logout">
             <LogOut :size="17" />
           </button>
         </div>
@@ -649,7 +651,7 @@ onBeforeUnmount(() => {
     </aside>
     <div class="main-shell">
       <header class="topbar">
-        <button class="icon-button mobile-menu" aria-label="打开导航" @click="mobileNav = true">
+        <button class="control icon-button mobile-menu" aria-label="打开导航" @click="mobileNav = true">
           <Menu :size="22" />
         </button>
         <div class="search-box">
@@ -661,20 +663,20 @@ onBeforeUnmount(() => {
             "
             aria-label="搜索"
             :disabled="tab === 'transfers'"
-          /><button v-if="query" class="icon-button" aria-label="清空搜索" @click="query = ''">
+          /><button v-if="query" class="control icon-button" aria-label="清空搜索" @click="query = ''">
             <X :size="15" /></button
           ><kbd v-else-if="tab !== 'transfers'">{{ searchShortcut }}</kbd>
         </div>
         <div class="topbar-actions">
           <button
-            class="icon-button"
+            class="control icon-button"
             :title="theme === 'light' ? '切换深色外观' : '切换浅色外观'"
             aria-label="切换外观"
             @click="theme = theme === 'light' ? 'dark' : 'light'"
           >
             <Moon v-if="theme === 'light'" :size="19" /><Sun v-else :size="19" /></button
           ><span class="topbar-divider" /><button
-            class="profile-trigger"
+            class="control profile-trigger"
             aria-label="编辑账号"
             @click="profileOpen = true"
           >
@@ -702,14 +704,14 @@ onBeforeUnmount(() => {
             </div>
             <div class="button-row heading-actions">
               <UploadButton @choose="chooseUpload" />
-              <button class="button secondary" aria-label="新建文件夹" @click="showDialog('mkdir')">
+              <button class="control button secondary" aria-label="新建文件夹" @click="showDialog('mkdir')">
                 <FolderPlus :size="17" /><span>新建文件夹</span>
               </button>
             </div>
           </div>
           <div class="file-toolbar">
             <div class="breadcrumbs">
-              <button
+              <button class="control"
                 :class="{ 'drop-target': dragTarget === '' }"
                 @click="navigate('files')"
                 @dragenter="folderDragOver($event, '')"
@@ -719,7 +721,7 @@ onBeforeUnmount(() => {
               >
                 <Home :size="15" /><span>全部文件</span></button
               ><template v-for="crumb in breadcrumbs" :key="crumb.path"
-                ><ChevronRight :size="13" /><button
+                ><ChevronRight :size="13" /><button class="control"
                   :class="{ 'drop-target': dragTarget === crumb.path }"
                   @click="navigate('files', crumb.path)"
                   @dragenter="folderDragOver($event, crumb.path)"
@@ -732,9 +734,13 @@ onBeforeUnmount(() => {
               >
             </div>
             <div class="button-row">
+              <template v-if="grid">
+                <select v-model="sort" class="sort-picker" aria-label="排序方式"><option value="name">名称</option><option value="size">大小</option><option value="modified">修改时间</option></select>
+                <button class="control icon-button" :aria-label="ascending ? '升序' : '降序'" @click="ascending = !ascending"><component :is="ascending ? ArrowUp : ArrowDown" :size="15"/></button>
+              </template>
               <div class="view-switch">
                 <button
-                  class="icon-button"
+                  class="control icon-button"
                   :class="{ active: !grid }"
                   title="列表视图"
                   aria-label="列表视图"
@@ -742,7 +748,7 @@ onBeforeUnmount(() => {
                 >
                   <List :size="18" /></button
                 ><button
-                  class="icon-button"
+                  class="control icon-button"
                   :class="{ active: grid }"
                   title="网格视图"
                   aria-label="网格视图"
@@ -755,20 +761,20 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="selected.size" class="selection-bar" :inert="movingFiles">
             <span>已选择 {{ selected.size }} 项</span
-            ><button class="text-button" @click="downloadSelection">
+            ><button class="control text-button" @click="downloadSelection">
               <Download :size="16" />下载</button
-            ><button class="text-button" @click="fileShare(selectionEntries())">
+            ><button class="control text-button" @click="fileShare(selectionEntries())">
               <Link :size="16" />分享</button
-            ><button class="text-button" @click="chooseDestination(false)">
+            ><button class="control text-button" @click="chooseDestination(false)">
               <MoveRight :size="16" />移动到</button
-            ><button class="text-button danger" @click="showDialog('delete')">
+            ><button class="control text-button danger" @click="showDialog('delete')">
               <Trash2 :size="16" />删除</button
-            ><button class="text-button selection-clear" @click="selected = new Set()">
+            ><button class="control text-button selection-clear" @click="selected = new Set()">
               取消选择
             </button>
           </div>
           <p v-if="error" class="notice error" role="alert">
-            {{ error }}<button class="text-button" @click="load">重试</button>
+            {{ error }}<button class="control text-button" @click="load">重试</button>
           </p>
           <div v-if="loading && !files.length" class="empty-state">
             <LoaderCircle class="spin" :size="26" />
@@ -798,21 +804,21 @@ onBeforeUnmount(() => {
                 aria-label="全选文件"
                 :checked="allSelected"
                 @change="toggleAll"
-              /><button @click="sort === 'name' ? (ascending = !ascending) : (sort = 'name')">
+              /><button class="control" @click="sort === 'name' ? (ascending = !ascending) : (sort = 'name')">
                 名称<ArrowUp v-if="sort === 'name' && ascending" :size="13" /><ArrowDown
                   v-else-if="sort === 'name'"
                   :size="13"
                 /></button
               ><button
-                class="size-col"
+                class="control size-col"
                 @click="sort === 'size' ? (ascending = !ascending) : (sort = 'size')"
               >
-                大小</button
+                大小<component v-if="sort === 'size'" :is="ascending ? ArrowUp : ArrowDown" :size="13"/></button
               ><button
-                class="date-col"
+                class="control date-col"
                 @click="sort === 'modified' ? (ascending = !ascending) : (sort = 'modified')"
               >
-                修改时间</button
+                修改时间<component v-if="sort === 'modified'" :is="ascending ? ArrowUp : ArrowDown" :size="13"/></button
               ><span />
             </div>
             <article
@@ -834,9 +840,9 @@ onBeforeUnmount(() => {
               @drop="item.directory && dropIntoFolder($event, item.path)"
             >
               <button
-                v-if="item.directory || item.mediaKind"
-                class="entry-open"
-                :aria-label="(item.directory ? '打开文件夹 ' : '播放 ') + item.name"
+                v-if="item.directory || item.mediaKind || item.previewKind"
+                class="control entry-open"
+                :aria-label="item.directory ? '打开文件夹 ' + item.name : item.mediaKind ? '播放 ' + item.name : item.name"
                 :title="item.mediaKind ? '播放 ' + item.name : undefined"
                 @click="item.directory ? navigate('files', item.path) : (playing = item)"
               />
@@ -852,17 +858,18 @@ onBeforeUnmount(() => {
                   :directory="item.directory"
                   :media-kind="item.mediaKind"
                   :size="grid ? 32 : 23"
+                  :thumb="grid ? thumbURL(item) : undefined"
                 />
                 <div class="file-text">
                   <span
-                    v-if="item.directory || item.mediaKind"
+                    v-if="item.directory || item.mediaKind || item.previewKind"
                     class="file-name"
                     :title="item.name"
                     >{{ item.name }}</span
                   >
                   <button
                     v-else
-                    class="file-name"
+                    class="control file-name"
                     :title="item.name"
                     @click="download(fileURL(item.path))"
                   >
@@ -879,31 +886,31 @@ onBeforeUnmount(() => {
               ><span class="date-col file-date">{{ formatDate(item.modified) }}</span>
               <div class="row-actions">
                 <button
-                  class="icon-button"
+                  class="control icon-button"
                   :aria-label="'下载 ' + item.name"
                   title="下载"
                   @click="download(fileURL(item.path, item.directory ? 'zip' : 'dl'))"
                 >
                   <Download :size="17" /></button
                 ><button
-                  class="icon-button"
+                  class="control icon-button"
                   :aria-label="'分享 ' + item.name"
                   title="分享"
                   @click="fileShare([item])"
                 >
                   <Link :size="17" />
                 </button>
-                <details class="more-menu">
+                <details class="more-menu" name="file-actions">
                   <summary class="icon-button" :aria-label="item.name + ' 更多操作'">
                     <MoreHorizontal :size="18" />
                   </summary>
                   <div class="menu-panel">
-                    <button @click="showDialog('rename', item)"><Pencil :size="15" />重命名</button
-                    ><button @click="chooseDestination(false, item)">
+                    <button class="control" @click="showDialog('rename', item)"><Pencil :size="15" />重命名</button
+                    ><button class="control" @click="chooseDestination(false, item)">
                       <MoveRight :size="15" />移动到</button
-                    ><button @click="chooseDestination(true, item)">
+                    ><button class="control" @click="chooseDestination(true, item)">
                       <Copy :size="15" />复制到</button
-                    ><button class="danger" @click="showDialog('delete', item)">
+                    ><button class="control danger" @click="showDialog('delete', item)">
                       <Trash2 :size="15" />删除
                     </button>
                   </div>
@@ -919,7 +926,7 @@ onBeforeUnmount(() => {
                 我的文本<span class="count-pill">{{ notes.length }}</span>
               </h1>
             </div>
-            <button class="button" @click="newText"><Plus :size="19" />新建文本</button>
+            <button class="control button" @click="newText"><Plus :size="19" />新建文本</button>
           </div>
           <p v-if="error" class="notice error">{{ error }}</p>
           <div v-if="!notes.length && !loading && !error" class="empty-state quiet">
@@ -927,12 +934,12 @@ onBeforeUnmount(() => {
             <h2>{{ query ? '没有找到相关文本' : '暂无文本' }}</h2>
           </div>
           <div class="notes-grid">
-            <article v-for="note in notes" :key="note.id" class="note-card" :data-note-id="note.id">
-              <button class="note-card-main" @click="openNote(note)">
+            <article v-for="note in noteCards" :key="note.id" class="note-card" :data-note-id="note.id">
+              <button class="control note-card-main" @click="openNote(note)">
                 <div
                   v-if="note.previewHtml"
                   class="note-preview rich-body"
-                  v-html="cleanHTML(note.previewHtml, true)"
+                  v-html="note.previewHtml"
                 />
                 <div v-else class="note-preview literal-preview">
                   {{ note.excerpt || '暂无内容' }}
@@ -941,14 +948,14 @@ onBeforeUnmount(() => {
               <footer>
                 <span>{{ formatDate(note.updated) }}</span
                 ><button
-                  class="icon-button"
+                  class="control icon-button"
                   title="分享文本"
                   aria-label="分享文本"
                   @click="shareTarget = { kind: 'note', noteId: note.id, title: '文本分享' }"
                 >
                   <Link :size="16" /></button
                 ><button
-                  class="icon-button"
+                  class="control icon-button"
                   title="打开文本"
                   aria-label="打开文本"
                   @click="openNote(note)"
@@ -994,14 +1001,14 @@ onBeforeUnmount(() => {
                   share.expires && share.expires < Date.now() / 1000 ? '已过期' : '分享中'
                 }}</span
               ><button
-                class="icon-button"
+                class="control icon-button"
                 aria-label="查看分享链接"
                 title="查看链接"
                 @click="shareTarget = { kind: share.kind, title: share.title, existing: share }"
               >
                 <Link :size="18" /></button
               ><button
-                class="icon-button danger"
+                class="control icon-button danger"
                 aria-label="取消分享"
                 title="取消分享"
                 @click="confirmRevoke(share)"
@@ -1047,27 +1054,29 @@ onBeforeUnmount(() => {
       <div class="form-body">
         <p class="notice error" role="alert">{{ moveFailure.message }}</p>
         <footer class="modal-footer">
-          <button class="button secondary" @click="moveFailure = null">关闭</button
-          ><button class="button" :disabled="movingFiles" @click="retryFileMove">重试</button>
+          <button class="control button secondary" @click="moveFailure = null">关闭</button
+          ><button class="control button" :disabled="movingFiles" @click="retryFileMove">重试</button>
         </footer>
       </div>
     </Modal>
     <NoteEditor v-if="editorOpen" :note="editNote" @close="editorOpen = false" @saved="noteSaved" />
-    <MediaPlayer v-if="playing" :file="playing" @close="playing = null" />
+    <FloatingTransfers v-if="tab !== 'transfers'" @open="navigate('transfers', path)" />
+    <FilePreview v-if="playing?.previewKind" :file="playing" :items="sortedFiles" @change="playing = $event" @close="playing = null" />
+    <MediaPlayer v-else-if="playing" :file="playing" @close="playing = null" />
     <Modal v-if="viewNote" title="文本" wide @close="viewNote = null"
       ><div class="note-view-toolbar">
         <div class="button-row">
           <button
-            class="icon-button"
+            class="control icon-button"
             title="删除文本"
             aria-label="删除文本"
             @click="confirmDeleteNote(viewNote)"
           >
             <Trash2 :size="17" /></button
-          ><button class="button secondary" @click="shareNote(viewNote)">
+          ><button class="control button secondary" @click="shareNote(viewNote)">
             <Link :size="16" />分享</button
-          ><button class="button secondary" @click="beginEdit"><Pencil :size="16" />编辑</button
-          ><button class="button" @click="copyNote(viewNote)">
+          ><button class="control button secondary" @click="beginEdit"><Pencil :size="16" />编辑</button
+          ><button class="control button" @click="copyNote(viewNote)">
             <Check v-if="copiedNote === viewNote.id" :size="17" /><Copy v-else :size="17" />{{
               copiedNote === viewNote.id ? '已复制' : '复制内容'
             }}
@@ -1123,14 +1132,14 @@ onBeforeUnmount(() => {
           <div class="button-row">
             <button
               type="button"
-              class="button secondary"
+              class="control button secondary"
               :disabled="actionBusy"
               @click="dialog = null"
             >
               取消</button
             ><button
               type="submit"
-              class="button"
+              class="control button"
               :class="{ 'danger-button': ['delete', 'deleteNote', 'revoke'].includes(dialog.type) }"
               :disabled="actionBusy"
             >

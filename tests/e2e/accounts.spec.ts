@@ -55,6 +55,7 @@ test('registration, profile, password and per-account history work on desktop an
   await page
     .getByLabel('上传文件选择器')
     .setInputFiles({ name: 'mine.txt', mimeType: 'text/plain', buffer: Buffer.from(name) })
+  await page.getByRole('button', { name: '查看传输记录' }).click()
   await expect(page.locator('.transfer-state.done')).toHaveCount(1)
   await page.getByRole('button', { name: '编辑账号' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
@@ -119,6 +120,7 @@ test('the upload menu selects a directory and dragging preserves nested and empt
       .getByRole('button', { name: '选择文件夹', exact: true })
       .click()
     await (await chooser).setFiles(directory)
+    await page.getByRole('button', { name: '查看传输记录' }).click()
     await expect(page.locator('.transfer-state.done')).toHaveCount(1)
     expect(
       await (
@@ -168,6 +170,7 @@ test('the upload menu selects a directory and dragging preserves nested and empt
       )
       if (original) Object.defineProperty(DataTransferItem.prototype, 'webkitGetAsEntry', original)
     }, root)
+    await page.getByRole('button', { name: '查看传输记录' }).click()
     await expect(page.locator('.transfer-state.done')).toHaveCount(2)
     const result = await (
       await page.request.get('/api/files?path=' + encodeURIComponent(root))

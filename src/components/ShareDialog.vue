@@ -2,7 +2,8 @@
 import { ref, computed } from 'vue'
 import { Link, Copy, Check, ArrowUpRight, LoaderCircle, Download, LockKeyhole } from '@lucide/vue'
 import Modal from './Modal.vue'
-import { post, encodePath } from '../api'
+import { copyText } from '../clipboard'
+import { post } from '../api'
 import type { Share } from '../types'
 const props = defineProps<{
   kind: 'files' | 'note'
@@ -54,7 +55,7 @@ async function create() {
 }
 async function copy(value: string, name: string) {
   try {
-    await navigator.clipboard.writeText(value)
+    await copyText({ kind: 'plain', text: value, html: '' })
     copied.value = name
     setTimeout(() => (copied.value = ''), 2000)
   } catch {
@@ -105,7 +106,7 @@ async function copy(value: string, name: string) {
       </p>
       <p v-if="error" class="notice error" role="alert">{{ error }}</p>
       <footer class="modal-footer">
-        <span /><button class="button" :disabled="busy">
+        <span /><button class="control button" :disabled="busy">
           <LoaderCircle v-if="busy" class="spin" :size="17" /><Link v-else :size="17" />创建分享链接
         </button>
       </footer>
@@ -120,7 +121,7 @@ async function copy(value: string, name: string) {
             aria-label="分享链接"
             readonly
             @focus="($event.target as HTMLInputElement).select()"
-          /><button class="icon-button" aria-label="复制分享链接" @click="copy(shareURL, 'page')">
+          /><button class="control icon-button" aria-label="复制分享链接" @click="copy(shareURL, 'page')">
             <Check v-if="copied === 'page'" :size="18" /><Copy v-else :size="18" />
           </button></div
       ></label>
@@ -137,7 +138,7 @@ async function copy(value: string, name: string) {
             readonly
             @focus="($event.target as HTMLInputElement).select()"
           /><button
-            class="icon-button"
+            class="control icon-button"
             aria-label="复制下载链接"
             @click="copy(directURL, 'direct')"
           >
@@ -151,7 +152,7 @@ async function copy(value: string, name: string) {
       <footer class="modal-footer">
         <a :href="shareURL" target="_blank" rel="noopener" class="text-button"
           >打开分享页面<ArrowUpRight :size="16" /></a
-        ><button class="button" @click="emit('close')">完成</button>
+        ><button class="control button" @click="emit('close')">完成</button>
       </footer>
     </div>
   </Modal>

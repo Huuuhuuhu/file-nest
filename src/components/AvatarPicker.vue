@@ -39,7 +39,7 @@ async function pick(event: Event) {
   <div class="avatar-picker">
     <button
       type="button"
-      class="avatar-edit"
+      class="control avatar-edit"
       aria-label="选择头像"
       :disabled="disabled || loading"
       @click="input?.click()"
@@ -49,7 +49,7 @@ async function pick(event: Event) {
     <div class="avatar-picker-actions">
       <button
         type="button"
-        class="text-button"
+        class="control text-button"
         :disabled="disabled || loading"
         @click="input?.click()"
       >
@@ -58,7 +58,7 @@ async function pick(event: Event) {
       <button
         v-if="preview"
         type="button"
-        class="text-button muted"
+        class="control text-button muted"
         :disabled="disabled || loading"
         @click="value = ''"
       >

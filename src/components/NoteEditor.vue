@@ -48,6 +48,8 @@ function literalContent(text: string): JSONContent {
     })),
   }
 }
+let documentChanged = false
+const count = ref(draft.value.text.length)
 const editor = useEditor({
   extensions: [
     StarterKit.configure({ link: { openOnClick: false } }),
@@ -77,19 +79,8 @@ const editor = useEditor({
     },
   },
   onUpdate: ({ editor }) => {
-    let formatted = false
-    editor.state.doc.descendants((node) => {
-      if (
-        !['paragraph', 'text', 'hardBreak'].includes(node.type.name) ||
-        node.marks.length ||
-        node.attrs.textAlign
-      )
-        formatted = true
-    })
-    // Storage MIME follows the content, never a separate editor mode.
-    draft.value.kind = formatted ? 'rich' : 'plain'
-    draft.value.html = formatted ? editor.getHTML() : ''
-    draft.value.text = editor.getText({ blockSeparator: '\n' })
+    documentChanged = true
+    count.value = Math.max(0, editor.state.doc.content.size - 2)
     changed.value = true
   },
 })
@@ -123,9 +114,11 @@ async function paste(event: ClipboardEvent) {
       })
       // Preserve the original clipboard pair until the body actually changes.
       // Opening and saving without body edits must not normalize the original.
+      documentChanged = false
       draft.value.kind = converted.html ? 'rich' : 'plain'
       draft.value.html = converted.html
       draft.value.text = value.text || current.getText({ blockSeparator: '\n' })
+      count.value = draft.value.text.length
     } else {
       current.commands.insertContentAt(
         { from, to },
@@ -148,9 +141,24 @@ async function save() {
   busy.value = true
   editor.value?.setEditable(false, false)
   try {
+    if (documentChanged && editor.value) {
+      let formatted = false
+      editor.value.state.doc.descendants((node) => {
+        if (
+          !['paragraph', 'text', 'hardBreak'].includes(node.type.name) ||
+          node.marks.length ||
+          node.attrs.textAlign
+        )
+          formatted = true
+      })
+      // Storage MIME follows the content, never a separate editor mode.
+      draft.value.kind = formatted ? 'rich' : 'plain'
+      draft.value.html = formatted ? editor.value.getHTML() : ''
+      draft.value.text = editor.value.getText({ blockSeparator: '\n' })
+    }
     const saved = await api<Note>(props.note ? '/api/notes/' + props.note.id : '/api/notes', {
       method: props.note ? 'PUT' : 'POST',
-      body: JSON.stringify({ ...draft.value, html: cleanHTML(draft.value.html) }),
+      body: JSON.stringify(draft.value),
     })
     changed.value = false
     emit('saved', saved)
@@ -187,7 +195,7 @@ onBeforeUnmount(() => {
         aria-label="文字格式"
         :inert="busy || preparing"
       >
-        <button
+        <button class="control"
           type="button"
           title="加粗"
           :class="{ active: editor.isActive('bold') }"
@@ -195,45 +203,45 @@ onBeforeUnmount(() => {
         >
           <Bold :size="17" />
         </button>
-        <button type="button" title="斜体" @click="editor.chain().focus().toggleItalic().run()">
+        <button class="control" type="button" title="斜体" :class="{ active: editor.isActive('italic') }" @click="editor.chain().focus().toggleItalic().run()">
           <Italic :size="17" />
         </button>
-        <button
+        <button class="control"
           type="button"
-          title="标题"
+          title="标题" :class="{ active: editor.isActive('heading') }"
           @click="editor.chain().focus().toggleHeading({ level: 2 }).run()"
         >
           <Heading2 :size="19" />
         </button>
         <span class="separator" />
-        <button
+        <button class="control"
           type="button"
-          title="无序列表"
+          title="无序列表" :class="{ active: editor.isActive('bulletList') }"
           @click="editor.chain().focus().toggleBulletList().run()"
         >
           <List :size="18" />
         </button>
-        <button
+        <button class="control"
           type="button"
-          title="有序列表"
+          title="有序列表" :class="{ active: editor.isActive('orderedList') }"
           @click="editor.chain().focus().toggleOrderedList().run()"
         >
           <ListOrdered :size="18" />
         </button>
-        <button type="button" title="引用" @click="editor.chain().focus().toggleBlockquote().run()">
+        <button class="control" type="button" title="引用" :class="{ active: editor.isActive('blockquote') }" @click="editor.chain().focus().toggleBlockquote().run()">
           <Quote :size="17" />
         </button>
-        <button
+        <button class="control"
           type="button"
-          title="代码块"
+          title="代码块" :class="{ active: editor.isActive('codeBlock') }"
           @click="editor.chain().focus().toggleCodeBlock().run()"
         >
           <Code2 :size="18" />
         </button>
         <span class="separator" />
-        <button type="button" title="撤销" @click="editor.chain().focus().undo().run()">
+        <button class="control" type="button" title="撤销" :disabled="!editor.can().undo()" @click="editor.chain().focus().undo().run()">
           <Undo2 :size="17" /></button
-        ><button type="button" title="重做" @click="editor.chain().focus().redo().run()">
+        ><button class="control" type="button" title="重做" :disabled="!editor.can().redo()" @click="editor.chain().focus().redo().run()">
           <Redo2 :size="17" />
         </button>
       </div>
@@ -245,20 +253,20 @@ onBeforeUnmount(() => {
       <p v-if="error" class="notice error" role="alert">{{ error }}</p>
       <div v-if="confirmDiscard" class="discard-bar">
         <span>放弃尚未保存的修改？</span
-        ><button type="button" class="text-button" @click="confirmDiscard = false">继续编辑</button
-        ><button type="button" class="text-button danger" @click="emit('close')">放弃修改</button>
+        ><button type="button" class="control text-button" @click="confirmDiscard = false">继续编辑</button
+        ><button type="button" class="control text-button danger" @click="emit('close')">放弃修改</button>
       </div>
       <footer class="modal-footer">
-        <span class="muted">{{ draft.text.length.toLocaleString() }} 字符</span>
+        <span class="muted">{{ count.toLocaleString() }} 字符</span>
         <div class="button-row">
           <button
             type="button"
-            class="button secondary"
+            class="control button secondary"
             :disabled="busy || preparing"
             @click="close"
           >
             取消</button
-          ><button type="submit" class="button" :disabled="busy || preparing">
+          ><button type="submit" class="control button" :disabled="busy || preparing">
             <LoaderCircle v-if="busy" class="spin" :size="17" /><Save v-else :size="17" />保存文本
           </button>
         </div>

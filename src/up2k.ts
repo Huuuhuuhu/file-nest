@@ -50,6 +50,7 @@ const LEGACY_STORAGE = 'file-nest:pending-uploads'
 let storage = LEGACY_STORAGE
 export const uploads = reactive<UploadTask[]>([])
 export const historyError = ref('')
+export const batchIds = ref(new Set<string>())
 const controllers = new Map<string, AbortController>()
 let started = false
 let hashing = false
@@ -112,6 +113,7 @@ function flush() {
 }
 window.addEventListener('pagehide', flush)
 export function addUploads(files: File[], path: string) {
+  if (!uploads.some(t => batchIds.value.has(t.id) && t.stage !== 'done')) batchIds.value = new Set()
   for (const file of files) {
     const relative = file.webkitRelativePath || file.name
     const directory = relative.includes('/') ? relative.slice(0, relative.lastIndexOf('/')) : ''
@@ -124,13 +126,15 @@ export function addUploads(files: File[], path: string) {
         t.modified === file.lastModified &&
         t.path === target,
     )
+    const id = existing?.id || crypto.randomUUID()
+    batchIds.value.add(id)
     if (existing) {
       existing.file = markRaw(file)
       existing.stage = 'queued'
       existing.error = ''
     } else
       uploads.push({
-        id: crypto.randomUUID(),
+        id,
         name: file.name,
         originalName: file.name,
         size: file.size,
@@ -184,6 +188,7 @@ export function resetUploads() {
   stopAll()
   flush()
   prepared.clear()
+  batchIds.value.clear()
   directories.clear()
   uploads.splice(0)
   started = false

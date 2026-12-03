@@ -31,8 +31,8 @@ onBeforeUnmount(() => {
       <Upload :size="17" /><span>上传文件</span><ChevronDown :size="14" />
     </summary>
     <div class="upload-options">
-      <button type="button" @click="choose(false)"><Files :size="17" /><span>选择文件</span></button
-      ><button type="button" @click="choose(true)">
+      <button class="control" type="button" @click="choose(false)"><Files :size="17" /><span>选择文件</span></button
+      ><button class="control" type="button" @click="choose(true)">
         <FolderClosed :size="17" /><span>选择文件夹</span>
       </button>
     </div>

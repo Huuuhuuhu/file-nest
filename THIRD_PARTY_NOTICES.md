@@ -7,7 +7,7 @@
 - 来源：https://github.com/gtsteffaniak/filebrowser
 - 版本：v1.5.6-stable，提交 `5d9b4df2a21d1ba4a6af481181a7402cb5cbb5ca`。
 - 许可证：Apache-2.0，全文见 `licenses/QUANTUM-APACHE-2.0.txt`。
-- 从 `frontend/src/css/_variables.css`、`_buttons.css`、`components/LoadingSpinner.vue`、`utils/filesizes.js` 复制到 `src/vendor/quantum/`，仅清理行尾空白，保留原实现。外围样式在 `src/style.css` 中覆盖和补充。
+- 保留上游的 `frontend/src/css/_variables.css` 和 `components/LoadingSpinner.vue`。按钮样式与文件大小格式化由 File Nest 实现。
 - 文件列表、导航、文本与分享页面是依据讨论后的范围编写的适配界面，不能称为完整 Quantum 前端的无修改移植。
 - 不使用 Quantum 名称、商标或标志暗示官方背书。
 - `src/droppedFiles.ts` 的目录分批读取方法适配自 `frontend/src/utils/upload.js`，转换为 TypeScript 并用于文件/空目录收集；保留循环读取到空批次的行为。

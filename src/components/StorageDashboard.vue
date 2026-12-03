@@ -5,7 +5,7 @@ import Modal from './Modal.vue'
 import StorageRing from './StorageRing.vue'
 import { api } from '../api'
 import type { StorageSummary } from '../types'
-import { getHumanReadableFilesize as size } from '../vendor/quantum/filesizes.js'
+import { size } from '../format'
 
 const props = defineProps<{ summary: StorageSummary | null; open: boolean; loading: boolean }>()
 const emit = defineEmits<{ open: []; close: []; saved: [summary: StorageSummary] }>()
@@ -78,10 +78,10 @@ async function save() {
 </script>
 
 <template>
-  <button class="storage-dashboard" aria-label="打开存储空间" @click="emit('open')">
+  <button class="control storage-dashboard" aria-label="打开存储空间" @click="emit('open')">
     <StorageRing :items="chartItems" :total="chartTotal" :label="chartLabel">
       <span>文件存储</span>
-      <strong v-if="summary">{{ size(summary.used).replace(' bytes', ' B') }}</strong>
+      <strong v-if="summary">{{ size(summary.used) }}</strong>
       <small v-if="loading">读取中…</small>
       <small v-else-if="summary">{{ summary.unlimited ? '不限额' : `上限 ${displayLimit}` }}</small>
     </StorageRing>
@@ -166,12 +166,12 @@ async function save() {
           <div class="button-row">
             <button
               type="button"
-              class="button secondary"
+              class="control button secondary"
               :disabled="saving"
               @click="emit('close')"
             >
               关闭</button
-            ><button type="submit" class="button" :disabled="saving">
+            ><button type="submit" class="control button" :disabled="saving">
               <LoaderCircle v-if="saving" class="spin" :size="16" />保存上限
             </button>
           </div>

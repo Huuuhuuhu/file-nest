@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from html import escape
+from html.parser import HTMLParser
 import re
 from pathlib import Path
 
@@ -105,3 +107,32 @@ def present_note(note: dict, public_id: str | None = None) -> dict:
     base = f"/api/public/{public_id}/assets/" if public_id else f"/api/notes/{note['id']}/assets/"
     result["html"] = re.sub(r'\bsrc="asset:([a-f0-9]+\.(?:png|jpg|gif|webp))"', lambda m: 'src="' + base + m[1] + '"', result["html"])
     return result
+
+class ExcerptParser(HTMLParser):
+    """Copy complete sanitized tokens and close open elements at the excerpt boundary."""
+    def __init__(self):
+        super().__init__()
+        self.parts, self.stack = [], []
+        self.remaining = 280
+
+    def handle_starttag(self, tag, attrs):
+        if self.remaining and len(self.parts) < 100:
+            self.parts.append(self.get_starttag_text())
+            if tag not in ("br", "hr", "img"):
+                self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if self.stack and self.stack[-1] == tag:
+            self.parts.append("</" + self.stack.pop() + ">")
+
+    def handle_data(self, value):
+        text = value[:self.remaining]
+        if text:
+            self.parts.append(escape(text, quote=False))
+            self.remaining -= len(text)
+
+
+def excerpt_html(prefix):
+    parser = ExcerptParser()
+    parser.feed(prefix)
+    return "".join(parser.parts + ["</" + tag + ">" for tag in reversed(parser.stack)])

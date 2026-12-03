@@ -26,3 +26,27 @@ def test_quota_bounds_and_reservation_retry(client):
         assert not client.app.state.store.one("SELECT id FROM quota_reservations WHERE id=?", (task,))
     finally:
         client.put("/api/storage", json={"limit": 0})
+
+def test_native_thumbnail_and_safe_previews(client):
+    from PIL import Image
+    from io import BytesIO
+    from test_integration import upload
+    out = BytesIO()
+    Image.new("RGB", (48, 24), "navy").save(out, "PNG")
+    upload(client, "cover.png", out.getvalue())
+    entry = next(i for i in client.get("/api/files").json()["items"] if i["name"] == "cover.png")
+    version = f"?v={entry['modified']}-{entry['size']}"
+    thumb = client.get("/api/thumb/cover.png" + version)
+    assert thumb.status_code == 200 and thumb.content[:2] == b"\xff\xd8"
+    assert "immutable" in thumb.headers["cache-control"]
+    assert client.get("/api/thumb/cover.png?v=old").headers["cache-control"] == "no-store"
+    upload(client, "literal.html", b"<p>literal</p>")
+    result = client.get("/engine/files/literal.html?preview")
+    assert result.content == b"<p>literal</p>" and result.headers["content-type"].startswith("text/plain")
+    share = client.post("/api/shares", json={"kind":"files","paths":["cover.png"],"password":"Test-Thumb"}).json()
+    public = f"/api/public/{share['id']}/thumb/cover.png" + version
+    assert client.get(public).status_code == 401
+    assert client.post(f"/api/public/{share['id']}/unlock", json={"password":"Test-Thumb"}).is_success
+    assert client.get(public).content == thumb.content
+    assert client.delete("/api/shares/" + share["id"]).is_success
+    assert client.get(public).status_code == 404

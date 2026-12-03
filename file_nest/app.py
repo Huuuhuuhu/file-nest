@@ -30,7 +30,7 @@ from .config import Settings
 from .engine import STREAM_TIMEOUT, Engine, checked, engine_path, safe_path, password_hash, valid_password, volume
 from .accounts import username, avatar, profile
 from .store import Store
-from .texts import ASSET, present_note, sanitize_html
+from .texts import ASSET, excerpt_html, present_note, sanitize_html
 from .storage import account_root, quota_error, StorageCache
 from .uploads import bind_target
 
@@ -55,6 +55,12 @@ MEDIA_TYPES = {
 }
 
 
+IMAGE_TYPES = {".png": "image/png", ".apng": "image/apng", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+               ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".svg": "image/svg+xml",
+               ".bmp": "image/bmp", ".ico": "image/x-icon"}
+TEXT_EXTENSIONS = set(".txt .md .log .csv .tsv .json .xml .yaml .yml .toml .ini .conf .html .css .js .mjs .ts .tsx .jsx .vue .py .rs .go .java .kt .c .h .cpp .hpp .cs .sh .sql .rb .php .srt .vtt".split())
+
+
 async def body(request: Request, limit: int = MAX_JSON) -> dict:
     data = bytearray()
     async for part in request.stream():
@@ -75,6 +81,14 @@ def file_entry(path: str, size: int, modified: int, directory: bool = False) -> 
     entry = {"name": name, "path": path, "size": size, "modified": modified, "directory": directory}
     if not directory and (mime := MEDIA_TYPES.get(PurePosixPath(name).suffix.lower())):
         entry["mediaKind"] = mime.split("/", 1)[0]
+    if not directory:
+        ext = PurePosixPath(name).suffix.lower()
+        if ext in IMAGE_TYPES:
+            entry["previewKind"] = "image"
+        elif ext == ".pdf":
+            entry["previewKind"] = "pdf"
+        elif ext in TEXT_EXTENSIONS and size <= 2 * 1024 * 1024:
+            entry["previewKind"] = "text"
     return entry
 
 
@@ -434,6 +448,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
                    "Content-Disposition": "inline" if playback else "attachment; filename*=UTF-8''" + quote(PurePosixPath(path).name, safe="")}
         if playback:
             headers["X-Accel-Buffering"] = "no"
+        if "preview" in request.query_params:
+            preview = file_entry(path, info.st_size, 0).get("previewKind")
+            if not preview:
+                raise HTTPException(415, "此文件不支持预览")
+            headers.update({"Content-Disposition": "inline",
+                            "Content-Type": IMAGE_TYPES[suffix] if preview == "image" else "application/pdf" if preview == "pdf" else "text/plain; charset=utf-8",
+                            "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'self'",
+                            "X-Frame-Options": "SAMEORIGIN"})
         if settings.accel_prefix:
             headers["X-Accel-Redirect"] = settings.accel_prefix + "/" + quote(full.relative_to(settings.data).as_posix(), safe="/")
             return Response(headers=headers)
@@ -624,9 +646,15 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if request.method == "GET":
             q = request.query_params.get("q", "")[:200]
             # Bound each preview; the full document is fetched only when opened.
-            rows = store.all("SELECT id,kind,substr(text,1,200) AS excerpt,substr(html,1,6000) AS html,revision,created,updated FROM notes WHERE user_id=? AND instr(lower(text),lower(?))>0 ORDER BY updated DESC", (session["user_id"], q))
+            sql = "SELECT id,kind,substr(text,1,200) AS excerpt,substr(html,1,6000) AS prefix,revision,created,updated FROM notes WHERE user_id=?"
+            args = [session["user_id"]]
+            if q:
+                sql += " AND instr(lower(text),lower(?))>0"
+                args.append(q)
+            rows = store.all(sql + " ORDER BY updated DESC", args)
             items = []
             for row in rows:
+                row["html"] = excerpt_html(row.pop("prefix"))
                 item = present_note(row)
                 item["previewHtml"] = item.pop("html")
                 items.append(item)
@@ -811,10 +839,56 @@ def create_app(settings: Settings | None = None) -> Starlette:
             mapped = mapped_share_path(share, path)
             if mapped is not None:
                 return await direct(request, share["user_id"], mapped)
+        if "preview" in request.query_params:
+            # Authorize an ambiguous mapping via the share listing and native file route.
+            parent = path.rpartition("/")[0]
+            base = "/s/" + share["id"] + "/"
+            directory = base + (quote(parent) + "/" if parent else "")
+            items = listing(checked(await engine.request("GET", directory + "?ls")).json(), parent)
+            item = next((item for item in items if item["path"] == path), None)
+            if not item or not item.get("previewKind"):
+                raise HTTPException(404, "文件无法预览")
+            response = await proxy(request, base + quote(path))
+            ext = PurePosixPath(path).suffix.lower()
+            response.headers.update({"Content-Disposition": "inline", "Content-Type": IMAGE_TYPES.get(ext, "application/pdf" if ext == ".pdf" else "text/plain; charset=utf-8"),
+                                     "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'self'",
+                                     "X-Frame-Options": "SAMEORIGIN"})
+            return response
         url = "/s/" + share["id"] + "/" + quote(path, safe="/")
         if request.url.path.endswith("/") and path:
             url += "/"
         return await proxy(request, url)
+
+    async def thumbnail(request):
+        path = safe_path(request.path_params["path"])
+        key = request.path_params.get("id")
+        if key:
+            share = get_share(key)
+            require_share(request, share)
+            if share["kind"] != "files":
+                raise HTTPException(404)
+            user_id, token = share["user_id"], ""
+            upstream = "/s/" + key + "/" + quote(path)
+            mapped = mapped_share_path(share, path)
+        else:
+            session = owner(request)
+            user_id, token = session["user_id"], session["engine_token"]
+            mapped, upstream = path, engine_path(path, user_id=user_id)
+        ext = PurePosixPath(path).suffix.lower()
+        if ext not in IMAGE_TYPES and not MEDIA_TYPES.get(ext, "").startswith("video/"):
+            raise HTTPException(404, "没有缩略图")
+        headers = {}
+        if mapped is not None:
+            _, info = await asyncio.to_thread(volume_file, settings.data, user_id, mapped)
+            if not stat.S_ISREG(info.st_mode):
+                raise HTTPException(404)
+            if request.query_params.get("v") == f"{int(info.st_mtime)}-{info.st_size}":
+                headers = IMMUTABLE
+        result = checked(await engine.request("GET", upstream + "?th=j", token))
+        mime = result.headers.get("content-type", "").split(";")[0]
+        if mime not in ("image/jpeg", "image/webp", "image/png"):
+            raise HTTPException(404, "没有缩略图")
+        return Response(result.content, media_type=mime, headers=headers)
 
     async def index(request):
         path = settings.dist / "index.html"
@@ -835,6 +909,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/me/password", change_password, methods=["POST"]),
         Route("/api/files", files), Route("/api/files/mkdir", mkdir, methods=["POST"]),
         Route("/api/files/move", move, methods=["POST"]), Route("/api/files/delete", delete_files, methods=["POST"]),
+        Route("/api/thumb/{path:path}", thumbnail), Route("/api/public/{id}/thumb/{path:path}", thumbnail),
         Route("/api/search", search), Route("/api/notes", notes, methods=["GET", "POST"]),
         Route("/api/archive", archive, methods=["POST"]), Route("/api/archive/{id}", archive),
         Route("/api/notes/{id}/assets/{key}", asset), Route("/api/notes/{id}", note, methods=["GET", "PUT", "DELETE"]),

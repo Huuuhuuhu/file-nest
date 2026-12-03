@@ -14,7 +14,7 @@ import {
   cancelUpload,
   clearCompleted,
 } from '../up2k'
-import { getHumanReadableFilesize as size } from '../vendor/quantum/filesizes.js'
+import { size } from '../format'
 const emit = defineEmits<{ choose: []; open: [path: string] }>()
 const opening = ref(''),
   openError = ref('')
@@ -70,7 +70,7 @@ const labels: Record<string, string> = {
     </div>
     <button
       v-if="uploads.some((t) => t.stage === 'done')"
-      class="button secondary"
+      class="control button secondary"
       @click="clearCompleted"
     >
       清除已完成
@@ -124,28 +124,28 @@ const labels: Record<string, string> = {
       <div class="button-row">
         <button
           v-if="['queued', 'hashing', 'preparing', 'uploading', 'verifying'].includes(task.stage)"
-          class="icon-button"
+          class="control icon-button"
           aria-label="暂停上传"
           @click="pauseUpload(task)"
         >
           <Pause :size="18" /></button
         ><button
           v-if="['paused', 'error'].includes(task.stage)"
-          class="icon-button"
+          class="control icon-button"
           aria-label="继续上传"
           @click="resumeUpload(task)"
         >
           <Play :size="18" /></button
         ><button
           v-if="task.stage === 'reselect'"
-          class="icon-button"
+          class="control icon-button"
           aria-label="重新选择文件"
           @click="emit('choose')"
         >
           <RefreshCw :size="18" /></button
         ><button
           v-if="task.stage === 'done'"
-          class="icon-button"
+          class="control icon-button"
           aria-label="打开所在文件夹"
           :disabled="!!opening"
           @click="openFolder(task)"
@@ -155,7 +155,7 @@ const labels: Record<string, string> = {
             :size="18"
           /></button
         ><button
-          class="icon-button"
+          class="control icon-button"
           :aria-label="task.stage === 'done' ? '移除记录' : '取消上传'"
           @click="cancelUpload(task)"
         >
@@ -171,7 +171,7 @@ const labels: Record<string, string> = {
     ><div class="form-body">
       <p class="notice error" role="alert">{{ openError }}</p>
       <footer class="modal-footer">
-        <span /><button class="button" @click="openError = ''">知道了</button>
+        <span /><button class="control button" @click="openError = ''">知道了</button>
       </footer>
     </div></Modal
   >

@@ -1,22 +1,30 @@
+<script lang="ts">
+let openDialogs = 0
+let originalOverflow = ''
+</script>
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { onMounted, onBeforeUnmount, ref, useId } from 'vue'
 import { X } from '@lucide/vue'
 const props = withDefaults(defineProps<{ title: string; wide?: boolean; busy?: boolean }>(), {
   wide: false,
   busy: false,
 })
 const emit = defineEmits<{ close: [] }>()
+const titleId = useId()
 const dialog = ref<HTMLDialogElement>()
 let previous: HTMLElement | null = null
 let backdropPress = false
 onMounted(() => {
   previous = document.activeElement as HTMLElement
   dialog.value?.showModal()
-  document.body.style.overflow = 'hidden'
+  if (++openDialogs === 1) {
+    originalOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+  }
 })
 onBeforeUnmount(() => {
   dialog.value?.close()
-  document.body.style.overflow = ''
+  if (--openDialogs === 0) document.body.style.overflow = originalOverflow
   previous?.focus()
 })
 function close() {
@@ -47,15 +55,15 @@ function backdropClick(event: MouseEvent) {
     ref="dialog"
     class="modal"
     :class="{ 'modal-wide': wide }"
-    aria-labelledby="dialog-title"
+    :aria-labelledby="titleId"
     @cancel.prevent="close"
     @pointerdown.capture="startPointer"
     @pointercancel="backdropPress = false"
     @click="backdropClick"
   >
     <header class="modal-header">
-      <h2 id="dialog-title">{{ title }}</h2>
-      <button class="icon-button" aria-label="关闭" :disabled="busy" @click="close">
+      <h2 :id="titleId">{{ title }}</h2>
+      <button class="control icon-button" aria-label="关闭" :disabled="busy" @click="close">
         <X :size="20" />
       </button>
     </header>

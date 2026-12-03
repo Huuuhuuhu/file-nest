@@ -24,7 +24,7 @@ const show = ref(false)
       />
       <button
         type="button"
-        class="icon-button"
+        class="control icon-button"
         :aria-label="show ? '隐藏' + label : '显示' + label"
         @click="show = !show"
       >

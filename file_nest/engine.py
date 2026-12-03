@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import socket
+import shutil
 import sys
 import time
 from argparse import Namespace
@@ -139,7 +140,9 @@ class Engine:
   e2d
   no-fastboot
   http-only
-  no-thumb
+  no-athumb
+  th-mt: 2
+  {"no-vthumb" if not shutil.which("ffmpeg") else ""}
   no-mtag-ff
   no-robots
   no-html

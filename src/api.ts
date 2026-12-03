@@ -1,3 +1,4 @@
+import type { FileEntry } from './types'
 let actingUser = ''
 export const setActingUser = (id: string) => {
   actingUser = id
@@ -40,7 +41,7 @@ export function post<T = any>(path: string, data: unknown = {}): Promise<T> {
   return api<T>(path, { method: 'POST', body: JSON.stringify(data) })
 }
 export const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/')
-export function fileURL(path: string, mode: 'dl' | 'zip' | 'play' = 'dl', shareId?: string) {
+export function fileURL(path: string, mode: 'dl' | 'zip' | 'play' | 'preview' = 'dl', shareId?: string) {
   const base = shareId ? '/shared/' + encodeURIComponent(shareId) + '/' : '/engine/files/'
   // Native media requests carry cookies but cannot set our acting-user header.
   const account =
@@ -62,4 +63,10 @@ export function formatDate(timestamp: number) {
     hour: '2-digit',
     minute: '2-digit',
   }).format(timestamp * 1000)
+}
+
+export function thumbURL(item: FileEntry, shareId?: string) {
+  if (item.previewKind !== 'image' && item.mediaKind !== 'video') return undefined
+  const prefix = shareId ? '/api/public/' + encodeURIComponent(shareId) : '/api'
+  return prefix + '/thumb/' + encodePath(item.path) + '?v=' + item.modified + '-' + item.size
 }

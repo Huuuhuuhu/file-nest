@@ -57,6 +57,7 @@ test('opens and seeks a video on demand, including from a share', async ({
     mimeType: 'video/mp4',
     buffer: sample,
   })
+  await page.getByRole('button', { name: '查看传输记录' }).click()
   const task = page.locator('.transfer-item').filter({ hasText: name })
   await expect(task).toContainText('上传完成')
   await task.getByRole('button', { name: '打开所在文件夹' }).click()
@@ -133,6 +134,7 @@ test('offers the original download when an audio file cannot be decoded', async 
     mimeType: 'audio/mpeg',
     buffer: Buffer.from('invalid audio'),
   })
+  await page.getByRole('button', { name: '查看传输记录' }).click()
   const task = page.locator('.transfer-item').filter({ hasText: name })
   await expect(task).toContainText('上传完成')
   await task.getByRole('button', { name: '打开所在文件夹' }).click()
@@ -169,12 +171,14 @@ test('duplicate uploads retain numbered copies and show handshake preparation', 
     await route.continue()
   })
   await page.getByLabel('上传文件选择器').setInputFiles(file)
+  await page.getByRole('button', { name: '查看传输记录' }).click()
   const first = page.locator('.transfer-item').filter({ hasText: `${stem}.txt` })
   await expect(first).toContainText('准备上传')
   release()
   await expect(first).toContainText('上传完成')
   await first.getByRole('button', { name: '打开所在文件夹' }).click()
   await page.getByLabel('上传文件选择器').setInputFiles(file)
+  await page.getByRole('button', { name: '查看传输记录' }).click()
   const second = page.locator('.transfer-item').filter({ hasText: `${stem} (1).txt` })
   await expect(second).toContainText('上传完成')
   await second.getByRole('button', { name: '打开所在文件夹' }).click()
@@ -209,6 +213,7 @@ test('uploads, pauses, resumes, downloads, and shares through the real engine', 
   await page
     .getByLabel('上传文件选择器')
     .setInputFiles({ name, mimeType: 'text/plain', buffer: contents })
+  await page.getByRole('button', { name: '查看传输记录' }).click()
   const task = page.locator('.transfer-item').filter({ hasText: name })
   await expect(task).toBeVisible()
   await task.getByRole('button', { name: '暂停上传' }).click()
@@ -259,6 +264,7 @@ test('Chinese TXT downloads keep their type and name on private and public pages
   await page
     .getByLabel('上传文件选择器')
     .setInputFiles({ name, mimeType: 'text/plain', buffer: contents })
+  await page.getByRole('button', { name: '查看传输记录' }).click()
   const task = page.locator('.transfer-item').filter({ hasText: name })
   await expect(task).toContainText('上传完成')
   await task.getByRole('button', { name: '打开所在文件夹' }).click()
@@ -283,7 +289,7 @@ test('Chinese TXT downloads keep their type and name on private and public pages
     await publicPage.goto(link)
     await expect(publicPage.getByRole('heading', { name, exact: true })).toBeVisible()
     const publicDownload = publicPage.waitForEvent('download')
-    await publicPage.getByRole('button', { name, exact: true }).click()
+    await publicPage.getByRole('button', { name: '下载 ' + name, exact: true }).click()
     expect((await publicDownload).suggestedFilename()).toBe(name)
   } finally {
     await anonymous.close()
@@ -615,6 +621,7 @@ test('folder tiles open by their body; uploads target that folder and moves use 
     { name: '甲.txt', mimeType: 'text/plain', buffer: a },
     { name: '乙.txt', mimeType: 'text/plain', buffer: b },
   ])
+  await page.getByRole('button', { name: '查看传输记录' }).click()
   await expect(page.locator('.transfer-state.done')).toHaveCount(2)
   await page.getByRole('button', { name: '打开所在文件夹' }).first().click()
   await expect(page.locator('.file-toolbar .breadcrumbs button').last()).toHaveText('来源')
@@ -704,4 +711,32 @@ test('responsive navigation, no overflow, passwords keep case, logout', async ({
   await page.getByLabel('访问密码', { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page.locator('.app-shell')).toBeVisible()
+})
+
+test('preview images and literal text in place, with a fallback on thumbnail failure', async ({ page }, info) => {
+  const stem = '预览-' + Date.now()
+  const image = stem + '.png', note = stem + '.md'
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=', 'base64')
+  await page.getByLabel('上传文件选择器').setInputFiles([
+    { name: image, mimeType: 'image/png', buffer: png },
+    { name: note, mimeType: 'text/plain', buffer: Buffer.from('# 标题\n<literal>') },
+  ])
+  await expect(page.locator('.transfer-capsule')).toContainText('上传完成')
+  await expect(page.locator('.section-heading h1')).toContainText('全部文件')
+  await page.route('**/api/thumb/**', route => route.abort())
+  await page.getByLabel('网格视图').click()
+  const row = page.locator('.file-row').filter({ hasText: image })
+  await expect(row.locator('.file-icon svg')).toBeVisible()
+  await expect(row.locator('.file-icon img')).toHaveCount(0)
+  await row.getByRole('button', { name: image, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('.image-preview img')).toBeVisible()
+  await dialog.getByRole('button', { name: '放大' }).click()
+  await dialog.getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('button', { name: note, exact: true }).click()
+  expect(await dialog.locator('pre').textContent()).toBe('# 标题\n<literal>')
+  await dialog.getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('button', { name: '切换外观' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme','dark')
+  await page.screenshot({ path: info.outputPath('preview-grid-dark.png') })
 })

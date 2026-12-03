@@ -142,7 +142,7 @@ test('storage dashboard circular distribution remains readable across capacity s
   await dashboard.click()
   await expect(dialog).toContainText('150.0% 已用')
   await expect(dialog).toContainText('已超出上限 2.0 GB')
-  await expect(dialog.locator('.storage-remaining')).toContainText('0.0 bytes')
+  await expect(dialog.locator('.storage-remaining')).toContainText('0 B')
 })
 
 async function post(page: Page, endpoint: string, data: unknown) {
@@ -169,6 +169,7 @@ async function upload(page: Page, path: string, names: string[]) {
       buffer: Buffer.from(`${path}/${name}`),
     })),
   )
+  await page.getByRole('button', { name: '查看传输记录' }).click()
   for (const name of names)
     await expect(page.locator('.transfer-item').filter({ hasText: name }).last()).toContainText(
       '上传完成',
