@@ -10,7 +10,8 @@ requires-python = ">=3.11"
 dependencies = [
   "copyparty==1.20.23",
   "starlette>=0.47,<1",
-  "uvicorn>=0.35,<1",
+  "uvicorn>=0.35,<1; sys_platform == 'win32'",
+  "uvicorn[standard]>=0.35,<1; sys_platform != 'win32'",
   "httpx>=0.28,<1",
   "nh3>=0.3,<1",
   "Pillow>=12.3,<13",

@@ -4,6 +4,8 @@ import asyncio
 import hmac
 import json
 import logging
+import os
+import stat
 import re
 import secrets
 import shutil
@@ -11,24 +13,25 @@ import sqlite3
 import time
 from contextlib import asynccontextmanager
 from pathlib import PurePosixPath
+from weakref import WeakValueDictionary
 from urllib.parse import quote, unquote
 
 import httpx
 from anyio import CancelScope
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.responses import JSONResponse, FileResponse, Response, StreamingResponse
 from starlette.routing import Route, Mount
 from starlette.staticfiles import StaticFiles
 
 from .config import Settings
-from .engine import Engine, checked, engine_path, safe_path, password_hash, valid_password, volume
+from .engine import STREAM_TIMEOUT, Engine, checked, engine_path, safe_path, password_hash, valid_password, volume
 from .accounts import username, avatar, profile
 from .store import Store
 from .texts import ASSET, present_note, sanitize_html
-from .storage import account_root, quota_error, snapshot
+from .storage import account_root, quota_error, StorageCache
 from .uploads import bind_target
 
 COOKIE = "fn_session"
@@ -100,22 +103,58 @@ class EngineStream(StreamingResponse):
                 await self.upstream.aclose()
 
 
-class SecurityHeaders(BaseHTTPMiddleware):
-    async def dispatch(self, request, call_next):
+IMMUTABLE = {"Cache-Control": "private, max-age=31536000, immutable", "Vary": "Cookie"}
+
+
+class SecurityHeaders:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        request = Request(scope)
+
+        async def send_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["Referrer-Policy"] = "no-referrer"
+                headers.setdefault("X-Frame-Options", "DENY")
+                headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+                headers.setdefault("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https: http: data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+                if scope["path"].startswith(("/api/", "/engine/", "/shared/")):
+                    headers.setdefault("Cache-Control", "no-store")
+                if message["status"] == 416 and headers.get("content-range", "").startswith("*/"):
+                    headers["Content-Range"] = "bytes " + headers["content-range"]
+            await send(message)
+
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin")
-            allowed_origin = str(request.base_url).rstrip("/")
-            if request.headers.get("x-file-nest") != "1" or (origin and origin != allowed_origin):
-                return JSONResponse({"error": "请求来源验证失败，请刷新页面后重试"}, status_code=403)
-        response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https: http: data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
-        if request.url.path.startswith(("/api/", "/engine/", "/shared/")):
-            response.headers["Cache-Control"] = "no-store"
-        return response
+            if request.headers.get("x-file-nest") != "1" or (origin and origin != str(request.base_url).rstrip("/")):
+                return await JSONResponse({"error": "请求来源验证失败，请刷新页面后重试"}, status_code=403)(scope, receive, send_headers)
+        await self.app(scope, receive, send_headers)
+
+
+def volume_file(data, user_id, path):
+    root = account_root(data, user_id)
+    try:
+        full = (root / path).resolve(strict=True)
+        relative = full.relative_to(root)
+        if ".hist" in relative.parts:
+            raise ValueError
+        info = full.stat()
+    except (OSError, ValueError, RuntimeError):
+        raise HTTPException(404, "文件不存在或已移动")
+    return full, info
+
+
+def mapped_share_path(share, path):
+    selected = json.loads(share["paths"])
+    if len(selected) == 1 and selected[0].endswith("/"):
+        return selected[0] + path
+    matches = [item for item in selected if not item.endswith("/") and item.rsplit("/", 1)[-1] == path]
+    return matches[0] if len(matches) == 1 and all(not item.endswith("/") for item in selected) else None
 
 
 def create_app(settings: Settings | None = None) -> Starlette:
@@ -126,7 +165,18 @@ def create_app(settings: Settings | None = None) -> Starlette:
     account_lock = asyncio.Lock()
     attempts: dict[str, list[float]] = {}
     archive_tickets: dict[str, dict] = {}
-    quota_reservations: dict[tuple[str, str, str, int], float] = {}
+    storage_cache = StorageCache(settings.data, store)
+    locks = WeakValueDictionary()
+
+    def lock(key):
+        return locks.setdefault(key, asyncio.Lock())
+
+    async def recover_config():
+        try:
+            await engine.refresh()
+        except Exception:
+            logging.getLogger(__name__).exception("恢复文件服务配置失败")
+
 
     @asynccontextmanager
     async def lifespan(app):
@@ -170,9 +220,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse({"initialized": bool(settings.identity()), "authenticated": bool(user), "user": profile(user) if user else None, "setupAllowed": settings.allow_setup, "ready": bool(engine.process and engine.process.returncode is None)})
 
     async def setup(request):
-        if not settings.allow_setup or not request.client or request.client.host not in ("127.0.0.1", "::1", "testclient"):
+        if not settings.allow_setup or (not settings.test_mode and (not request.client or request.client.host not in ("127.0.0.1", "::1"))):
             raise HTTPException(403, "请在服务器本地运行初始化命令")
-        if request.url.hostname not in ("localhost", "127.0.0.1", "::1", "testserver"):
+        if not settings.test_mode and request.url.hostname not in ("localhost", "127.0.0.1", "::1"):
             raise HTTPException(403, "首次设置只能通过本机地址访问")
         data = await body(request, 2_810_000)
         name, _ = username(data.get("username", "admin"))
@@ -201,7 +251,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 token = await engine.login(password, user_id)
             except Exception:
                 store.db.execute("DELETE FROM users WHERE id=?", (user_id,))
-                await engine.refresh()
+                await recover_config()
                 raise
             return session_response(request, store.session("owner", token, user_id=user_id), user=store.one("SELECT * FROM users WHERE id=?", (user_id,)))
 
@@ -214,7 +264,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             _, key = username(data.get("username", "admin"))
         except HTTPException:
             raise HTTPException(401, "用户名或密码不正确")
-        async with account_lock:
+        async with lock(("login", key)):
             user = store.one("SELECT * FROM users WHERE username_key=?", (key,))
             if not user:
                 await asyncio.to_thread(password_hash, "invalid-login", settings.identity()["salt"])
@@ -225,7 +275,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 if exc.status_code == 401:
                     raise HTTPException(401, "用户名或密码不正确") from exc
                 raise
-            return session_response(request, store.session("owner", token, user_id=user["id"]), user=user)
+            current = store.one("SELECT * FROM users WHERE id=?", (user["id"],))
+            if not current or current["password"] != user["password"]:
+                raise HTTPException(401, "账号已更新，请重新登录")
+            return session_response(request, store.session("owner", token, user_id=user["id"]), user=current)
 
     async def me(request):
         session = owner(request)
@@ -235,37 +288,38 @@ def create_app(settings: Settings | None = None) -> Starlette:
         data = await body(request, 2_810_000)
         name, key = username(data.get("username"))
         picture = await asyncio.to_thread(avatar, data["avatar"]) if "avatar" in data else None
-        async with account_lock:
-            user = store.one("SELECT * FROM users WHERE id=?", (user_id,))
-            try:
-                store.db.execute("UPDATE users SET username=?,username_key=?,avatar=?,updated=? WHERE id=?", (name, key, picture if "avatar" in data else user["avatar"], time.time(), user_id))
-            except sqlite3.IntegrityError:
-                raise HTTPException(409, "这个用户名已被使用")
-            return JSONResponse(profile(store.one("SELECT * FROM users WHERE id=?", (user_id,))))
+        user = store.one("SELECT * FROM users WHERE id=?", (user_id,))
+        try:
+            store.db.execute("UPDATE users SET username=?,username_key=?,avatar=?,updated=? WHERE id=?", (name, key, picture if "avatar" in data else user["avatar"], time.time(), user_id))
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "这个用户名已被使用")
+        return JSONResponse(profile(store.one("SELECT * FROM users WHERE id=?", (user_id,))))
 
     async def my_avatar(request):
-        user = store.one("SELECT avatar FROM users WHERE id=?", (owner(request)["user_id"],))
-        if not user or not user["avatar"]:
+        user = store.one("SELECT id,avatar,updated FROM users WHERE id=?", (owner(request)["user_id"],))
+        if not user["avatar"]:
             raise HTTPException(404, "尚未设置头像")
-        return Response(user["avatar"], media_type="image/png")
+        version = f"{user['id']}-{user['updated']}"
+        return Response(user["avatar"], media_type="image/png", headers=IMMUTABLE if request.query_params.get("v") == version else {})
 
-    def storage_for(session: dict) -> dict:
-        user = store.one("SELECT storage_limit FROM users WHERE id=?", (session["user_id"],))
-        return snapshot(settings.data, session["user_id"], int(user["storage_limit"] if user else 0))
+    def quota(user_id):
+        return store.one("SELECT storage_limit FROM users WHERE id=?", (user_id,))["storage_limit"]
 
     async def storage(request):
-        session = owner(request)
-        if request.method == "GET":
-            return JSONResponse(storage_for(session))
-        data = await body(request, 4096)
-        limit = data.get("limit")
-        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
-            raise HTTPException(400, "存储上限必须是大于等于 0 的整数，0 表示不限额")
-        current = storage_for(session)
-        if limit and limit < current["used"]:
-            raise HTTPException(409, "存储上限不能小于当前已使用空间")
-        store.db.execute("UPDATE users SET storage_limit=? WHERE id=?", (limit, session["user_id"]))
-        return JSONResponse(storage_for(session))
+        user_id = owner(request)["user_id"]
+        if request.method == "PUT":
+            limit = (await body(request, 4096)).get("limit")
+            if type(limit) is not int or not 0 <= limit <= 1 << 62:
+                raise HTTPException(400, "存储上限须在 0 到 2⁶² 字节之间")
+            async with lock(("storage", user_id)):
+                stats, held = await storage_cache.usage(user_id)
+                if limit and limit < stats["used"] + held:
+                    raise HTTPException(409, "存储上限不能小于当前使用及上传中的空间")
+                store.db.execute("UPDATE users SET storage_limit=? WHERE id=?", (limit, user_id))
+        else:
+            stats, _ = await storage_cache.get(user_id)
+            limit = quota(user_id)
+        return JSONResponse(stats | {"quota": limit, "unlimited": not limit})
 
     async def change_password(request):
         session = owner(request)
@@ -273,7 +327,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         data = await body(request, 4096)
         password = valid_password(data.get("password"))
         user_id = session["user_id"]
-        async with account_lock:
+        async with account_lock, lock(("login", store.one("SELECT username_key FROM users WHERE id=?", (user_id,))["username_key"])):
             user = store.one("SELECT * FROM users WHERE id=?", (user_id,))
             try:
                 await engine.login(data.get("currentPassword", ""), user_id)
@@ -288,7 +342,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 token = await engine.login(password, user_id)
             except Exception:
                 store.db.execute("UPDATE users SET password=?,prefixed=? WHERE id=?", (user["password"], user["prefixed"], user_id))
-                await engine.refresh()
+                await recover_config()
                 raise
             store.db.execute("DELETE FROM sessions WHERE scope='owner' AND user_id=?", (user_id,))
             return session_response(request, store.session("owner", token, user_id=user_id), user=user)
@@ -320,6 +374,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             if any(entry["name"] == name and entry["directory"] for entry in listing(current.json(), path)):
                 return JSONResponse({"ok": True})
         checked(await engine.request("POST", engine_path(path, True, session["user_id"]), session["engine_token"], files={"act": (None, "mkdir"), "name": (None, name)}))
+        storage_cache.invalidate(session["user_id"])
         return JSONResponse({"ok": True})
 
     async def move(request):
@@ -332,6 +387,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             raise HTTPException(400, "不能移动或复制到自身或自己的子文件夹")
         op = "copy" if data.get("copy") else "move"
         checked(await engine.request("POST", engine_path(src, user_id=session["user_id"]) + "?" + op + "=" + quote("/" + volume(session["user_id"]) + "/" + dst, safe=""), session["engine_token"]))
+        storage_cache.invalidate(session["user_id"])
         return JSONResponse({"ok": True})
 
     async def delete_files(request):
@@ -345,6 +401,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             raise HTTPException(400, "不能删除根目录")
         root = engine_path(user_id=session["user_id"])
         checked(await engine.request("POST", root + "?delete", session["engine_token"], json=[root + p for p in paths]))
+        storage_cache.invalidate(session["user_id"])
         return JSONResponse({"ok": True})
 
     async def search(request):
@@ -365,6 +422,23 @@ def create_app(settings: Settings | None = None) -> Starlette:
             items.append(file_entry(path, item.get("sz", 0), item.get("ts", 0)))
         return JSONResponse({"items": items, "truncated": len(items) >= 250})
 
+    async def direct(request, user_id, path):
+        full, info = await asyncio.to_thread(volume_file, settings.data, user_id, path)
+        playback = "play" in request.query_params
+        suffix = PurePosixPath(path).suffix.lower()
+        if playback and (suffix not in MEDIA_TYPES or not stat.S_ISREG(info.st_mode) or request.url.path.endswith("/")):
+            raise HTTPException(415, "此文件不支持在线播放")
+        if not stat.S_ISREG(info.st_mode):
+            raise HTTPException(404, "请选择一个文件")
+        headers = {"Content-Type": MEDIA_TYPES[suffix] if playback else DOWNLOAD_TYPES.get(suffix, "application/octet-stream"),
+                   "Content-Disposition": "inline" if playback else "attachment; filename*=UTF-8''" + quote(PurePosixPath(path).name, safe="")}
+        if playback:
+            headers["X-Accel-Buffering"] = "no"
+        if settings.accel_prefix:
+            headers["X-Accel-Redirect"] = settings.accel_prefix + "/" + quote(full.relative_to(settings.data).as_posix(), safe="/")
+            return Response(headers=headers)
+        return FileResponse(full, headers=headers, stat_result=info)
+
     async def proxy(request, upstream: str, token: str = ""):
         reading = request.method in ("GET", "HEAD")
         playback_type = None
@@ -384,17 +458,19 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 headers[key] = request.headers[key]
         headers["Accept-Encoding"] = "identity"
         content = request.stream() if request.method not in ("GET", "HEAD") else None
-        req = engine.client.build_request(request.method, engine.url + upstream, headers=headers, content=content)
+        req = engine.client.build_request(request.method, engine.url + upstream, headers=headers, content=content, timeout=STREAM_TIMEOUT)
         try:
             response = await engine.client.send(req, stream=True)
         except httpx.HTTPError:
             raise HTTPException(502, "传输暂时中断，请重试")
+        store.upstream_status(token, response.status_code)
         if response.status_code >= 400:
             await response.aclose()
             error_headers = {}
             if response.status_code == 416 and "content-range" in response.headers:
                 error_headers["Content-Range"] = response.headers["content-range"]
-            raise HTTPException(response.status_code, "传输失败，内容可能已失效或没有访问权限", headers=error_headers)
+            status = 404 if not token and response.status_code == 401 else response.status_code
+            raise HTTPException(status, "传输失败，内容可能已失效或没有访问权限", headers=error_headers)
         outgoing = {k: v for k, v in response.headers.items() if k.lower() in {"content-type", "content-length", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified"}}
         if playback_type:
             # A directory can also end in .mp4. Only a real ?dl file carries attachment metadata.
@@ -432,21 +508,30 @@ def create_app(settings: Settings | None = None) -> Starlette:
             for old in list(archive_tickets):
                 if archive_tickets[old]["expires"] < time.time():
                     archive_tickets.pop(old)
-            if len(archive_tickets) >= 100:
+            if sum(t["user"] == session["user_id"] for t in archive_tickets.values()) >= 10:
                 raise HTTPException(429, "下载任务过多，请稍后再试")
             key = secrets.token_urlsafe(24)
-            archive_tickets[key] = {"owner": session["id"], "expires": time.time() + 300, "parent": parents.pop(), "names": [p.rpartition('/')[2] for p in paths]}
+            archive_tickets[key] = {"owner": session["id"], "user": session["user_id"], "expires": time.time() + 300, "parent": parents.pop(), "names": [p.rpartition('/')[2] for p in paths]}
             return JSONResponse({"url": "/api/archive/" + key})
         ticket = archive_tickets.get(request.path_params["id"])
         if not ticket or ticket["expires"] < time.time() or ticket["owner"] != session["id"]:
             raise HTTPException(404, "下载链接已失效，请重新选择下载")
         await engine.ensure_ready()
-        req = engine.client.build_request("POST", engine.url + engine_path(ticket["parent"], True, session["user_id"]) + "?zip", headers={"PW": session["engine_token"], "Cookie": "", "Accept-Encoding": "identity"}, files={"act": (None, "zip"), "files": (None, "\n".join(quote(n, safe="") for n in ticket["names"]))})
-        response = await engine.client.send(req, stream=True)
+        req = engine.client.build_request("POST", engine.url + engine_path(ticket["parent"], True, session["user_id"]) + "?zip", headers={"PW": session["engine_token"], "Cookie": "", "Accept-Encoding": "identity"}, timeout=STREAM_TIMEOUT, files={"act": (None, "zip"), "files": (None, "\n".join(quote(n, safe="") for n in ticket["names"]))})
+        try:
+            response = await engine.client.send(req, stream=True)
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "打包服务暂时不可用，请重试") from exc
+        store.upstream_status(session["engine_token"], response.status_code)
         if response.status_code >= 400:
             await response.aclose()
             raise HTTPException(response.status_code, "打包下载失败，请重新选择内容")
-        return EngineStream(response, media_type="application/zip", headers={"Content-Disposition": "attachment; filename=File-Nest.zip"})
+        name = "File-Nest.zip"
+        if len(ticket["names"]) == 1:
+            folder = ticket["names"][0]
+            if (account_root(settings.data, session["user_id"]) / ticket["parent"] / folder).is_dir():
+                name = folder + ".zip"
+        return EngineStream(response, media_type="application/zip", headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe="")})
 
     async def owner_proxy(request):
         session = owner(request)
@@ -455,45 +540,76 @@ def create_app(settings: Settings | None = None) -> Starlette:
         path = safe_path(request.path_params.get("path", ""))
         trailing = request.url.path.endswith("/")
         url = engine_path(path, trailing, session["user_id"])
+        user_id = session["user_id"]
+        if request.method in ("GET", "HEAD") and "zip" not in request.query_params:
+            return await direct(request, user_id, path)
         if request.method == "POST" and request.headers.get("content-type", "").split(";")[0] == "application/json":
             payload = await body(request, 512 * 1024)
-            # An upload never opts into replacing existing content.
             payload.pop("replace", None)
-            upload_id = bind_target(store, settings.data, session["user_id"], path, payload)
-            if isinstance(payload.get("size"), int) and payload.get("size", 0) >= 0:
-                user = store.one("SELECT storage_limit FROM users WHERE id=?", (session["user_id"],))
-                limit = int(user["storage_limit"] if user else 0)
-                if limit:
-                    now = time.time()
-                    for key, expires in list(quota_reservations.items()):
-                        if expires < now:
-                            quota_reservations.pop(key, None)
-                    reservation_key = (session["user_id"], path, str(payload.get("name", "")), payload["size"])
-                    reserved = sum(size for (user_id, _path, _name, size), _expires in quota_reservations.items() if user_id == session["user_id"] and (_path, _name, size) != reservation_key[1:])
-                    current = storage_for(session)
-                    message = quota_error({"used": current["used"], "quota": limit}, reserved + payload["size"])
-                    if message:
-                        raise HTTPException(507, message)
-                    quota_reservations[reservation_key] = now + 600
-            # Native reload briefly refuses handshakes; retry this idempotent operation only.
-            deadline = time.monotonic() + 15
-            while True:
-                response = await engine.request("POST", url, session["engine_token"], json=payload)
-                if response.status_code != 503 or time.monotonic() >= deadline:
-                    break
-                await asyncio.sleep(0.15)
-            result = checked(response).json()
-            if upload_id:
-                store.db.execute("UPDATE upload_targets SET name=?,completed=?,updated=? WHERE user_id=? AND id=?",
-                                 (result["name"], int(not result.get("hash")), time.time(), session["user_id"], upload_id))
-            if isinstance(payload.get("size"), int) and not result.get("hash"):
-                quota_reservations.pop((session["user_id"], path, str(payload.get("name", "")), payload["size"]), None)
-            prefix = "/" + volume(session["user_id"]) + "/"
-            if not isinstance(result.get("purl"), str) or not result["purl"].startswith(prefix):
-                raise HTTPException(502, "上传服务返回了无效路径")
-            result["purl"] = "/files/" + result["purl"][len(prefix):]
-            return JSONResponse(result)
+            size = payload.get("size")
+            if type(size) is not int or not 0 <= size <= 1 << 62:
+                raise HTTPException(400, "文件大小无效")
+            task_id = payload.get("uploadId") or store.digest(json.dumps([path, payload.get("name"), size, payload.get("hash")]))
+            if not isinstance(task_id, str):
+                raise HTTPException(400, "上传任务无效")
+            async with lock(("upload", user_id, task_id)):
+                async with lock(("storage", user_id)):
+                    store.cleanup()
+                    upload_id = bind_target(store, settings.data, user_id, path, payload)
+                    name = payload.get("name")
+                    if upload_id is None and (not isinstance(name, str) or "/" in name or not safe_path(name)):
+                        raise HTTPException(400, "文件名无效")
+                    target = "/".join(filter(None, (path, name)))
+                    limit = quota(user_id)
+                    if limit:
+                        stats, credits = await storage_cache.get(user_id)
+                        reserved = sum(max(0, r["size"] - credits.get(r["path"], 0)) for r in storage_cache.reservations(user_id) if r["id"] != task_id)
+                        existing = store.one("SELECT completed FROM upload_targets WHERE user_id=? AND id=?", (user_id, task_id))
+                        already_stored = existing and existing["completed"] and (account_root(settings.data, user_id) / target).is_file()
+                        incoming = 0 if already_stored else max(0, size - credits.get(target, 0))
+                        message = quota_error(stats | {"quota": limit}, reserved + incoming)
+                        if message:
+                            raise HTTPException(507, message)
+                    store.db.execute("INSERT OR REPLACE INTO quota_reservations VALUES (?,?,?,?,?)",
+                                     (user_id, task_id, target, size, time.time() + 86400))
+                deadline = time.monotonic() + 15
+                try:
+                    while True:
+                        response = await engine.request("POST", url, session["engine_token"], json=payload)
+                        if response.status_code != 503 or time.monotonic() >= deadline:
+                            break
+                        await asyncio.sleep(0.15)
+                    result = checked(response).json()
+                except HTTPException:
+                    store.db.execute("DELETE FROM quota_reservations WHERE user_id=? AND id=?", (user_id, task_id))
+                    raise
+                prefix = "/" + volume(user_id) + "/"
+                if not result.get("purl", "").startswith(prefix):
+                    raise HTTPException(502, "上传服务返回了无效路径")
+                result["purl"] = "/files/" + result["purl"][len(prefix):]
+                completed = not result.get("hash")
+                if upload_id:
+                    store.db.execute("UPDATE upload_targets SET name=?,completed=?,updated=? WHERE user_id=? AND id=?",
+                                     (result["name"], int(completed), time.time(), user_id, task_id))
+                if completed:
+                    store.db.execute("DELETE FROM quota_reservations WHERE user_id=? AND id=?", (user_id, task_id))
+                    storage_cache.invalidate(user_id)
+                elif result["name"] != name:
+                    store.db.execute("UPDATE quota_reservations SET path=? WHERE user_id=? AND id=?",
+                                     ("/".join(filter(None, (path, result["name"]))), user_id, task_id))
+                    storage_cache.invalidate(user_id)
+                return JSONResponse(result)
+        if request.method == "POST" and not request.headers.get("x-up2k-hash"):
+            raise HTTPException(400, "请选择分块上传")
         return await proxy(request, url, session["engine_token"])
+
+    async def cancel_upload(request):
+        user_id, task_id = owner(request)["user_id"], request.path_params["id"]
+        async with lock(("upload", user_id, task_id)):
+            store.db.execute("DELETE FROM quota_reservations WHERE user_id=? AND id=?", (user_id, task_id))
+            store.db.execute("DELETE FROM upload_targets WHERE user_id=? AND id=? AND completed=0", (user_id, task_id))
+            storage_cache.invalidate(user_id)
+        return JSONResponse({"ok": True})
 
     def note_by_id(note_id, user_id):
         if not isinstance(note_id, str) or not re.fullmatch(r"[a-f0-9]{32}", note_id):
@@ -520,6 +636,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def save_note(request, note_id=None):
         session = owner(request)
         data = await body(request)
+        async with lock(("note", note_id or secrets.token_hex(16))):
+            return await write_note(session, data, note_id)
+
+    async def write_note(session, data, note_id):
         previous = note_by_id(note_id, session["user_id"]) if note_id else None
         if previous and data.get("revision") != previous["revision"]:
             raise HTTPException(409, "这条文本已在其他页面更新，请重新打开后再修改")
@@ -530,14 +650,19 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if len(text.encode("utf-8")) > 2 * 1024 * 1024:
             raise HTTPException(413, "文本正文不能超过 2 MB")
         assets = settings.data / "assets" / note_id
+        created_assets = set()
         if kind == "rich":
-            html = sanitize_html(html, assets)
+            html = await asyncio.to_thread(sanitize_html, html, assets, created_assets)
         else:
             html = ""
         now = time.time()
         if previous:
             row = store.db.execute("UPDATE notes SET kind=?,text=?,html=?,updated=?,revision=revision+1 WHERE id=? AND revision=?", (kind, text, html, now, note_id, previous["revision"]))
             if not row.rowcount:
+                winner = store.one("SELECT html FROM notes WHERE id=?", (note_id,))
+                for key in created_assets:
+                    if winner is None or "asset:" + key not in winner["html"]:
+                        (assets / key).unlink(missing_ok=True)
                 raise HTTPException(409, "文本已更新，请重新打开")
         else:
             store.db.execute("INSERT INTO notes (id,title,kind,text,html,created,updated,user_id) VALUES (?,?,?,?,?,?,?,?)", (note_id, "", kind, text, html, now, now, session["user_id"]))
@@ -550,25 +675,26 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def note(request):
         session = owner(request)
         note_id = request.path_params["id"]
-        value = note_by_id(note_id, session["user_id"])
         if request.method == "GET":
-            return JSONResponse(present_note(value))
+            return JSONResponse(present_note(note_by_id(note_id, session["user_id"])))
         if request.method == "PUT":
             return await save_note(request, note_id)
-        store.db.execute("DELETE FROM shares WHERE note_id=?", (note_id,))
-        store.db.execute("DELETE FROM notes WHERE id=?", (note_id,))
-        directory = settings.data / "assets" / note_id
-        if re.fullmatch(r"[a-f0-9]{32}", note_id) and directory.is_dir():
-            shutil.rmtree(directory)
+        async with lock(("note", note_id)):
+            note_by_id(note_id, session["user_id"])
+            store.db.execute("DELETE FROM shares WHERE note_id=?", (note_id,))
+            store.db.execute("DELETE FROM notes WHERE id=?", (note_id,))
+            directory = settings.data / "assets" / note_id
+            if re.fullmatch(r"[a-f0-9]{32}", note_id) and directory.is_dir():
+                shutil.rmtree(directory)
         return JSONResponse({"ok": True})
 
-    def asset_response(note, key):
+    def asset_response(note, key, public=False):
         if not ASSET.fullmatch(key) or "asset:" + key not in note["html"]:
             raise HTTPException(404, "图片不存在")
         path = settings.data / "assets" / note["id"] / key
         if not path.is_file():
             raise HTTPException(404, "图片不存在")
-        return FileResponse(path)
+        return FileResponse(path, headers=IMMUTABLE if not public else {})
 
     async def asset(request):
         session = owner(request)
@@ -584,9 +710,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if share["password"] and not store.lookup(request.cookies.get("fn_share_" + share["id"], ""), "share:" + share["id"]):
             raise HTTPException(401, "请输入分享密码")
 
-    def public_share(share):
+    def public_share(share, locked=False):
         result = {k: share[k] for k in ("id", "kind", "title", "created", "expires")} | {"protected": bool(share["password"]), "paths": json.loads(share["paths"])}
-        if share["kind"] == "note":
+        if locked:
+            result.update(title="加密文件分享" if share["kind"] == "files" else "文本分享", paths=[])
+        elif share["kind"] == "note":
             result["title"] = "文本分享"
         return result
 
@@ -645,7 +773,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         share = get_share(request.path_params["id"])
         unlocked = not share["password"] or bool(store.lookup(request.cookies.get("fn_share_" + share["id"], ""), "share:" + share["id"]))
         if not unlocked:
-            return JSONResponse({"share": public_share(share), "locked": True})
+            return JSONResponse({"share": public_share(share, locked=True), "locked": True})
         if share["kind"] == "note":
             return JSONResponse({"share": public_share(share), "note": present_note(note_by_id(share["note_id"], share["user_id"]), share["id"])})
         path = safe_path(request.query_params.get("path", ""))
@@ -671,7 +799,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         require_share(request, share)
         if share["kind"] != "note":
             raise HTTPException(404)
-        return asset_response(note_by_id(share["note_id"], share["user_id"]), request.path_params["key"])
+        return asset_response(note_by_id(share["note_id"], share["user_id"]), request.path_params["key"], public=True)
 
     async def public_download(request):
         share = get_share(request.path_params["id"])
@@ -679,6 +807,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if share["kind"] != "files":
             raise HTTPException(404)
         path = safe_path(request.path_params.get("path", ""))
+        if "zip" not in request.query_params:
+            mapped = mapped_share_path(share, path)
+            if mapped is not None:
+                return await direct(request, share["user_id"], mapped)
         url = "/s/" + share["id"] + "/" + quote(path, safe="/")
         if request.url.path.endswith("/") and path:
             url += "/"
@@ -698,6 +830,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/login", login, methods=["POST"]), Route("/api/logout", logout, methods=["POST"]),
         Route("/api/register", register, methods=["POST"]),
         Route("/api/me", me, methods=["GET", "PUT"]), Route("/api/me/avatar", my_avatar),
+        Route("/api/uploads/{id}", cancel_upload, methods=["DELETE"]),
         Route("/api/storage", storage, methods=["GET", "PUT"]),
         Route("/api/me/password", change_password, methods=["POST"]),
         Route("/api/files", files), Route("/api/files/mkdir", mkdir, methods=["POST"]),

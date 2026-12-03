@@ -45,7 +45,7 @@ const displayLimit = computed(() => {
   return props.summary.unlimited ? '不限额' : size(props.summary.quota)
 })
 function syncLimit() {
-  limitGB.value = props.summary?.unlimited ? '0' : String((props.summary?.quota || 0) / GB)
+  limitGB.value = props.summary?.unlimited ? '0' : String(Number(((props.summary?.quota || 0) / GB).toPrecision(12)))
   error.value = ''
 }
 watch(
@@ -57,8 +57,8 @@ watch(
 watch(() => props.summary?.quota, syncLimit)
 async function save() {
   const value = Number(limitGB.value)
-  if (!Number.isFinite(value) || value < 0) {
-    error.value = '请输入大于等于 0 的存储上限，0 表示不限额'
+  if (!limitGB.value.toString().trim() || !Number.isFinite(value) || value < 0 || value > 2 ** 32) {
+    error.value = '请输入 0 至 4294967296 GB 的上限，0 表示不限额'
     return
   }
   saving.value = true
@@ -66,7 +66,7 @@ async function save() {
   try {
     const result = await api<StorageSummary>('/api/storage', {
       method: 'PUT',
-      body: JSON.stringify({ limit: Math.round(value * GB) }),
+      body: '{"limit":' + BigInt(Math.round(value * GB)).toString() + '}',
     })
     emit('saved', result)
   } catch (err: any) {
@@ -156,7 +156,8 @@ async function save() {
             class="input"
             type="number"
             min="0"
-            step="0.1"
+            max="4294967296"
+            step="any"
             inputmode="decimal"
         /></label>
         <p v-if="error" class="notice error" role="alert">{{ error }}</p>

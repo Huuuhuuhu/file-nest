@@ -14,6 +14,12 @@ class Store:
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON;
+            PRAGMA busy_timeout=5000;
+            PRAGMA synchronous=NORMAL;
+            CREATE TABLE IF NOT EXISTS quota_reservations (
+              user_id TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL,
+              size INTEGER NOT NULL, expires REAL NOT NULL, PRIMARY KEY(user_id,id)
+            );
             CREATE TABLE IF NOT EXISTS upload_targets (
               user_id TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL,
               original_name TEXT NOT NULL, name TEXT NOT NULL, fingerprint TEXT NOT NULL,
@@ -48,8 +54,26 @@ class Store:
             self.db.execute(f"CREATE INDEX IF NOT EXISTS {table}_user ON {table}(user_id)")
         if "storage_limit" not in {r[1] for r in self.db.execute("PRAGMA table_info(users)")}:
             self.db.execute("ALTER TABLE users ADD COLUMN storage_limit INTEGER NOT NULL DEFAULT 0")
+        self.db.executescript("""
+            CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);
+            CREATE INDEX IF NOT EXISTS shares_note ON shares(note_id);
+            CREATE INDEX IF NOT EXISTS upload_targets_path ON upload_targets(user_id,path,completed,updated);
+        """)
+        self.next_cleanup = 0.0
+        self.cleanup()
         if __import__("os").name != "nt":
             path.chmod(0o600)
+
+    def cleanup(self):
+        now = time.time()
+        if now >= self.next_cleanup:
+            self.db.execute("DELETE FROM upload_targets WHERE completed=1 AND updated<?", (now - 30 * 86400,))
+            self.db.execute("DELETE FROM quota_reservations WHERE expires<?", (now,))
+            self.next_cleanup = now + 3600
+
+    def upstream_status(self, token, status):
+        if token and status == 401:
+            self.db.execute("DELETE FROM sessions WHERE engine_token=?", (token,))
 
     def one(self, query: str, args=()) -> dict | None:
         row = self.db.execute(query, args).fetchone()

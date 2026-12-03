@@ -23,7 +23,7 @@ PASSWORD = "Accounts-Test_Aa:9m-Qz"
 @pytest.fixture(scope="module")
 def accounts(tmp_path_factory):
     root = tmp_path_factory.mktemp("accounts")
-    app = create_app(Settings(root, Path("dist")))
+    app = create_app(Settings(root, Path("dist"), test_mode=True))
     with TestClient(app) as client:
         client.headers.update(HEADERS)
         a = client.post("/api/setup", json={"username": "Alice", "password": PASSWORD})

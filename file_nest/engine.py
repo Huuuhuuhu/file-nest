@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import secrets
 import socket
 import sys
@@ -18,6 +19,7 @@ from starlette.exceptions import HTTPException
 from .config import Settings, private_write
 from .store import Store
 
+STREAM_TIMEOUT = httpx.Timeout(connect=30, write=180, read=None, pool=30)
 HASH_ALGORITHM = "scrypt,13,2,8,1,64"
 
 
@@ -37,7 +39,7 @@ def valid_password(password: object) -> str:
 def safe_path(value: str) -> str:
     if not isinstance(value, str) or "\\" in value or any(ord(c) < 32 for c in value):
         raise HTTPException(400, "路径无效")
-    if any(p in (".", "..", ".hist") for p in value.split("/")):
+    if any(p in (".", "..", ".hist") or (os.name == "nt" and (":" in p or p.endswith((".", " ")))) for p in value.split("/")):
         raise HTTPException(400, "路径无效")
     return value.strip("/")
 
@@ -56,9 +58,11 @@ class Engine:
         self.settings = settings
         self.process: asyncio.subprocess.Process | None = None
         self.url = ""
-        self.client = httpx.AsyncClient(timeout=httpx.Timeout(60, read=180), trust_env=False, follow_redirects=False)
+        self.client = httpx.AsyncClient(timeout=httpx.Timeout(60, read=180), limits=httpx.Limits(max_connections=200, max_keepalive_connections=40), trust_env=False, follow_redirects=False)
         self.lock = asyncio.Lock()
         self.log = None
+        self.log_task = None
+        self.controller_hash = None
         self.owns_store = store is None
         self.store = store or Store(settings.data / "state/app.db")
         self.controller_token = ""
@@ -93,9 +97,20 @@ class Engine:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         data = self.settings.data
-        self.write_config(port)
+        await asyncio.to_thread(self.write_config, port)
         config_path = data / "state/copyparty.conf"
         self.log = open(data / "state/copyparty.log", "ab")
+        def limit_log():
+            if os.fstat(self.log.fileno()).st_size >= 8 * 1024 * 1024:
+                self.log.truncate(0)
+
+        async def monitor_log():
+            while True:
+                await asyncio.sleep(60)
+                await asyncio.to_thread(limit_log)
+
+        limit_log()
+        self.log_task = asyncio.create_task(monitor_log())
         self.process = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "copyparty", "-c", str(config_path),
             cwd=str(data / "state"), stdout=self.log, stderr=self.log,
@@ -116,6 +131,8 @@ class Engine:
 
     def write_config(self, port: int) -> None:
         identity, data = self.settings.identity(), self.settings.data
+        if self.controller_hash is None:
+            self.controller_hash = password_hash(identity["controller"], identity["salt"])
         config = f"""[global]
   i: 127.0.0.1
   p: {port}
@@ -148,12 +165,15 @@ class Engine:
   shr-db: {(data / 'state/shares.db').as_posix()}
   ses-db: {(data / 'state/sessions.db').as_posix()}
   hist: {(data / 'state/index').as_posix()}
-  hash-mt: 1
+  hash-mt: {min(4, os.cpu_count() or 1)}
+  chmod-f: {'640' if self.settings.accel_prefix else '600'}
+  chmod-d: {'750' if self.settings.accel_prefix else '700'}
+  xvol
   j: 1
   snap-wri: 30
 
 [accounts]
-  controller: {password_hash(identity['controller'], identity['salt'])}
+  controller: {self.controller_hash}
 """
         users = self.store.all("SELECT id,password FROM users")
         for user in users:
@@ -169,8 +189,7 @@ class Engine:
 """
         for user in users:
             user_id = user["id"]
-            directory = data / "files" if user_id == "owner" else data / "users" / user_id / "files"
-            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            directory = self.settings.volume_dir(user_id)
             config += f"\n[/{volume(user_id)}]\n  {directory.as_posix()}\n  accs:\n    rwmd.: {user_id}\n"
         private_write(data / "state/copyparty.conf", config)
 
@@ -179,7 +198,7 @@ class Engine:
         await self.ensure_ready()
         if not self.controller_token:
             self.controller_token = await self.login(self.settings.identity()["controller"], "controller")
-        self.write_config(int(self.url.rsplit(":", 1)[1]))
+        await asyncio.to_thread(self.write_config, int(self.url.rsplit(":", 1)[1]))
         checked(await self.request("GET", "/?reload=cfg", self.controller_token))
 
     async def stop(self) -> None:
@@ -190,6 +209,10 @@ class Engine:
             except asyncio.TimeoutError:
                 self.process.kill()
                 await self.process.wait()
+        if self.log_task:
+            self.log_task.cancel()
+            await asyncio.gather(self.log_task, return_exceptions=True)
+            self.log_task = None
         if self.log:
             self.log.close()
             self.log = None
@@ -210,6 +233,7 @@ class Engine:
             r = await self.client.request(method, self.url + path, headers=headers, **kwargs)
         except httpx.HTTPError as exc:
             raise HTTPException(502, "文件服务暂时不可用，请稍后重试") from exc
+        self.store.upstream_status(token, r.status_code)
         return r
 
     async def ensure_ready(self) -> None:

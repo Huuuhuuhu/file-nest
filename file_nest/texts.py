@@ -28,7 +28,7 @@ def image_extension(data: bytes) -> str:
     raise HTTPException(400, "文本图片只支持 PNG、JPEG、GIF、WebP")
 
 
-def sanitize_html(value: str, assets: Path) -> str:
+def sanitize_html(value: str, assets: Path, created: set[str] | None = None) -> str:
     total = 0
     counted: set[str] = set()
     pending: dict[str, bytes] = {}
@@ -91,7 +91,10 @@ def sanitize_html(value: str, assets: Path) -> str:
     if errors:
         raise errors[0]
     for key, blob in pending.items():
-        private_write(assets / key, blob)
+        if not (assets / key).is_file():
+            private_write(assets / key, blob)
+            if created is not None:
+                created.add(key)
     return result
 
 

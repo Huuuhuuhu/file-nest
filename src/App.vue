@@ -33,7 +33,7 @@ import {
 } from '@lucide/vue'
 import { api, post, fileURL, formatDate, download, setActingUser } from './api'
 import type { FileEntry, Note, NoteSummary, Share, StorageSummary, User } from './types'
-import { addUploads, restoreUploads, uploads, resetUploads } from './up2k'
+import { addUploads, ensureDirectory, clearDirectoryCache, restoreUploads, uploads, resetUploads } from './up2k'
 import { copyText, cleanHTML } from './clipboard'
 import { getHumanReadableFilesize as size } from './vendor/quantum/filesizes.js'
 import LoadingSpinner from './vendor/quantum/LoadingSpinner.vue'
@@ -484,13 +484,7 @@ async function drop(event: DragEvent) {
     const result = await droppedFiles(event.dataTransfer)
     for (const folder of result.directories) {
       if (account !== user.value?.id) return
-      const parts = folder.split('/')
-      const name = parts.pop()!
-      await post('/api/files/mkdir', {
-        path: [destination, ...parts].filter(Boolean).join('/'),
-        name,
-        ensure: true,
-      })
+      await ensureDirectory([destination, folder].filter(Boolean).join('/'))
     }
     if (account !== user.value?.id) return
     if (result.files.length) {
@@ -498,6 +492,7 @@ async function drop(event: DragEvent) {
       navigate('transfers', destination)
       notify(`已添加 ${result.files.length} 个上传任务`)
     } else if (result.directories.length) {
+      clearDirectoryCache()
       await load()
       notify('文件夹已上传')
     }
@@ -537,9 +532,13 @@ function popstate() {
   query.value = ''
   void load()
 }
+let uploadTimer: ReturnType<typeof setTimeout>
 function uploadDone() {
-  if (tab.value === 'files') void load()
-  void loadStorage()
+  clearTimeout(uploadTimer)
+  uploadTimer = setTimeout(() => {
+    if (tab.value === 'files') void load()
+    void loadStorage()
+  }, 400)
 }
 onMounted(async () => {
   if (publicId) {
@@ -570,6 +569,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('popstate', popstate)
   window.removeEventListener('session-expired', expired)
   window.removeEventListener('upload-complete', uploadDone)
+  clearTimeout(uploadTimer)
   clearTimeout(toastTimer)
   clearTimeout(searchTimer)
 })

@@ -29,14 +29,38 @@ class Settings:
     dist: Path
     allow_setup: bool = True
 
+    accel_prefix: str = ""
+    test_mode: bool = False
+
     @classmethod
     def local(cls) -> "Settings":
         root = Path(__file__).resolve().parent.parent
-        return cls(Path(os.environ.get("FILE_NEST_DATA", root / ".local")).resolve(), root / "dist")
+        return cls(Path(os.environ.get("FILE_NEST_DATA", root / ".local")).resolve(), root / "dist",
+                   accel_prefix=os.environ.get("FILE_NEST_ACCEL_PREFIX", "").rstrip("/"))
 
     def prepare(self) -> None:
-        for name in ("", "files", "state", "assets"):
-            (self.data / name).mkdir(parents=True, exist_ok=True, mode=0o700)
+        if self.accel_prefix and (not self.accel_prefix.startswith("/") or not all(
+            part and part.strip(".") and all(c.isascii() and (c.isalnum() or c in "_-") for c in part)
+            for part in self.accel_prefix[1:].split("/")
+        )):
+            raise ValueError("FILE_NEST_ACCEL_PREFIX 必须是内部 URL 路径")
+        self.data.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for name in ("state", "assets"):
+            path = self.data / name
+            path.mkdir(exist_ok=True, mode=0o700)
+            if os.name == "posix":
+                path.chmod(0o700)
+        (self.data / "users").mkdir(exist_ok=True, mode=0o710 if self.accel_prefix else 0o700)
+        self.volume_dir("owner")
+
+    def volume_dir(self, user_id: str) -> Path:
+        parent = self.data
+        if user_id != "owner":
+            parent = parent / "users" / user_id
+            parent.mkdir(exist_ok=True, mode=0o710 if self.accel_prefix else 0o700)
+        path = parent / "files"
+        path.mkdir(exist_ok=True, mode=0o750 if self.accel_prefix else 0o700)
+        return path
 
     @property
     def identity_path(self) -> Path:

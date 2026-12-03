@@ -41,14 +41,18 @@ def bind_target(store, data: Path, user_id: str, path: str, payload: dict) -> st
     directory = root / path
     if not directory.resolve().is_relative_to(root):
         raise HTTPException(400, "上传目录无效")
-    reserved = {row['name'] for row in store.all(
+    reserved = {os.path.normcase(row['name']) for row in store.all(
         "SELECT name FROM upload_targets WHERE user_id=? AND path=? AND completed=0 AND updated>?",
         (user_id, path, time.time() - 30 * 86400),
     )}
+    try:
+        existing = {os.path.normcase(entry) for entry in os.listdir(directory)}
+    except FileNotFoundError:
+        raise HTTPException(404, "上传目录不存在")
     stem, extension = os.path.splitext(name)
     candidate = name
     for number in range(10000):
-        if candidate not in reserved and not os.path.lexists(directory / candidate) and not os.path.lexists(directory / ('.' + candidate + '.PARTIAL')):
+        if os.path.normcase(candidate) not in reserved and os.path.normcase(candidate) not in existing and os.path.normcase('.' + candidate + '.PARTIAL') not in existing:
             break
         candidate = f"{stem} ({number + 1}){extension}"
         if len(candidate.encode('utf-8')) > 255:

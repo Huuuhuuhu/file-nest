@@ -4,6 +4,8 @@
  * and missing-hash protocol. Vue task state, bounded queue, abort/retry are new.
  * See licenses/COPYPARTY-MIT.txt and THIRD_PARTY_NOTICES.md.
  */
+import { hashSlice, hashWidth, parallel, rollingRate } from './uploadWorkers'
+export { chunkHash } from './chunkHash'
 import { reactive, markRaw, ref } from 'vue'
 import { api, post, ApiError, encodePath, actingUserId } from './api'
 
@@ -18,13 +20,6 @@ export function chunkSize(filesize: number): number {
       step *= mul
     }
   }
-}
-export async function chunkHash(bytes: ArrayBuffer): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-512', bytes)).subarray(0, 33)
-  return btoa(String.fromCharCode(...hash))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '')
 }
 type Stage =
   | 'queued'
@@ -57,7 +52,11 @@ export const uploads = reactive<UploadTask[]>([])
 export const historyError = ref('')
 const controllers = new Map<string, AbortController>()
 let started = false
-let active = 0
+let hashing = false
+let sending = 0
+const prepared = new Map<string, string[]>()
+const directories = new Map<string, Promise<void>>()
+let saveTimer: ReturnType<typeof setTimeout> | undefined
 
 export function restoreUploads(userId = 'owner') {
   if (started) return
@@ -95,14 +94,23 @@ export function restoreUploads(userId = 'owner') {
   }
 }
 function persist() {
+  if (started && !saveTimer) saveTimer = setTimeout(flush, 350)
+}
+function flush() {
+  clearTimeout(saveTimer)
+  saveTimer = undefined
   if (!started) return
   try {
-    localStorage.setItem(storage, JSON.stringify(uploads.map(({ file: _, ...t }) => t)))
+    const completed = uploads.filter(t => t.stage === 'done').slice(-250)
+    localStorage.setItem(storage, JSON.stringify(
+      uploads.filter(t => t.stage !== 'done').concat(completed).map(({ file: _, ...task }) => task)
+    ))
     historyError.value = ''
   } catch {
     historyError.value = '浏览器未能保存传输记录，刷新后可能丢失。文件上传不受影响。'
   }
 }
+window.addEventListener('pagehide', flush)
 export function addUploads(files: File[], path: string) {
   for (const file of files) {
     const relative = file.webkitRelativePath || file.name
@@ -140,6 +148,7 @@ export function addUploads(files: File[], path: string) {
   pump()
 }
 export function pauseUpload(task: UploadTask) {
+  prepared.delete(task.id)
   task.stage = 'paused'
   controllers.get(task.id)?.abort()
   task.speed = 0
@@ -156,6 +165,9 @@ export function resumeUpload(task: UploadTask) {
 }
 export function cancelUpload(task: UploadTask) {
   pauseUpload(task)
+  void api('/api/uploads/' + encodeURIComponent(task.id), { method: 'DELETE' }).catch(() => {
+    historyError.value = '取消请求未送达，服务器会自动释放上传预留。'
+  })
   const idx = uploads.indexOf(task)
   if (idx >= 0) uploads.splice(idx, 1)
   persist()
@@ -170,6 +182,9 @@ export function stopAll() {
 }
 export function resetUploads() {
   stopAll()
+  flush()
+  prepared.clear()
+  directories.clear()
   uploads.splice(0)
   started = false
   historyError.value = ''
@@ -207,16 +222,23 @@ async function retry<T>(fn: () => Promise<T>, signal: AbortSignal): Promise<T> {
     }
   }
 }
-async function ensureDirectory(path: string, signal: AbortSignal) {
+export function clearDirectoryCache() { directories.clear() }
+
+export async function ensureDirectory(path: string, signal?: AbortSignal) {
   let parent = ''
   for (const name of path.split('/').filter(Boolean)) {
-    abortCheck(signal)
-    try {
-      await post('/api/files/mkdir', { path: parent, name })
-    } catch (err) {
-      if (!(err instanceof ApiError) || err.status !== 405) throw err
+    signal?.throwIfAborted()
+    const current = [parent, name].filter(Boolean).join('/')
+    let pending = directories.get(current)
+    if (!pending) {
+      pending = post('/api/files/mkdir', { path: parent, name, ensure: true })
+      directories.set(current, pending)
     }
-    parent = [parent, name].filter(Boolean).join('/')
+    try { await pending } catch (error) {
+      if (directories.get(current) === pending) directories.delete(current)
+      throw error
+    }
+    parent = current
   }
 }
 interface Handshake {
@@ -225,24 +247,29 @@ interface Handshake {
   name: string
   purl: string
 }
-async function transfer(task: UploadTask, signal: AbortSignal) {
-  const file = task.file!,
-    size = chunkSize(file.size),
-    hashes: string[] = []
+async function prepare(task: UploadTask, signal: AbortSignal) {
+  const file = task.file!, size = chunkSize(file.size), hashes: string[] = []
   task.stage = 'hashing'
-  task.hashed = 0
-  task.loaded = 0
+  task.hashed = task.loaded = 0
   if (!crypto.subtle) throw new Error('上传需要 HTTPS 或 localhost 安全连接')
-  for (let offset = 0; offset < file.size; offset += size) {
+  await parallel(Math.ceil(file.size / size), hashWidth, async (index, lane) => {
     abortCheck(signal)
-    hashes.push(await chunkHash(await file.slice(offset, offset + size).arrayBuffer()))
-    task.hashed = Math.min(offset + size, file.size)
-  }
+    const slice = file.slice(index * size, (index + 1) * size)
+    hashes[index] = await hashSlice(slice, lane)
+    abortCheck(signal)
+    task.hashed += slice.size
+  })
+  abortCheck(signal)
+  prepared.set(task.id, hashes)
   task.stage = 'preparing'
+}
+
+async function transfer(task: UploadTask, signal: AbortSignal, hashes: string[]) {
+  const file = task.file!, size = chunkSize(file.size)
   await ensureDirectory(task.path, signal)
   abortCheck(signal)
   let url = '/engine/files/' + encodePath(task.path) + (task.path ? '/' : '')
-  const startedAt = performance.now()
+  const rate = rollingRate()
   let sent = 0
   const indexes = new Map(hashes.map((hash, index) => [hash, index]))
   for (let round = 0; round < 16; round++) {
@@ -292,31 +319,29 @@ async function transfer(task: UploadTask, signal: AbortSignal) {
       window.dispatchEvent(new Event('upload-complete'))
       return
     }
-    for (const hash of missing) {
-      task.stage = 'uploading'
+    task.stage = 'uploading'
+    const chunks = [...missing]
+    const progress = new Map<string, number>()
+    let acknowledged = task.loaded
+    await parallel(chunks.length, 3, async i => {
       abortCheck(signal)
-      const index = indexes.get(hash)
+      const hash = chunks[i], index = indexes.get(hash)
       if (index === undefined) throw new Error('服务端请求了不属于此文件的数据块')
       const chunk = file.slice(index * size, (index + 1) * size)
-      const acknowledged = task.loaded
-      await retry(
-        () =>
-          sendChunk(url, chunk, handshake.wark, hash, signal, (value) => {
-            task.speed = (sent + value) / Math.max(0.1, (performance.now() - startedAt) / 1000)
-            task.loaded = Math.min(file.size, acknowledged + value)
-          }),
-        signal,
-      )
+      const update = (value: number) => {
+        progress.set(hash, value)
+        const inflight = [...progress.values()].reduce((a, b) => a + b, 0)
+        task.speed = rate(sent + inflight)
+        task.loaded = Math.min(file.size, acknowledged + inflight)
+      }
+      await retry(() => sendChunk(url, chunk, handshake.wark, hash, signal, update), signal)
       sent += chunk.size
-      task.loaded = Math.min(
-        file.size,
-        acknowledged +
-          hashes.reduce(
-            (n, h, idx) => n + (h === hash ? Math.min(size, file.size - idx * size) : 0),
-            0,
-          ),
-      )
-    }
+      progress.delete(hash)
+      acknowledged += hashes.reduce((n, h, idx) =>
+        n + (h === hash ? Math.min(size, file.size - idx * size) : 0), 0)
+      update(0)
+      progress.delete(hash)
+    })
     // Verify with the original hash list after every round; success is never inferred from bytes sent.
     task.stage = 'verifying'
     task.speed = 0
@@ -364,24 +389,35 @@ function sendChunk(
   })
 }
 function pump() {
-  while (active < 2) {
-    const task = uploads.find((t) => t.stage === 'queued' && !controllers.has(t.id))
-    if (!task) return
+  const smallest = (stage: Stage) => uploads.filter(t => t.stage === stage && !controllers.has(t.id))
+    .reduce<UploadTask | undefined>((best, task) => !best || task.size < best.size ? task : best, undefined)
+
+  function run(task: UploadTask, work: (signal: AbortSignal) => Promise<void>, finish: () => void) {
     const controller = new AbortController()
     controllers.set(task.id, controller)
-    active++
-    transfer(task, controller.signal)
-      .catch((err) => {
-        if (!controller.signal.aborted) {
-          task.stage = 'error'
-          task.error = err.message || '上传失败'
-        }
-      })
-      .finally(() => {
-        controllers.delete(task.id)
-        active--
-        persist()
-        pump()
-      })
+    work(controller.signal).catch(error => {
+      if (!controller.signal.aborted) {
+        task.stage = 'error'
+        task.error = error.message || '上传失败'
+      }
+    }).finally(() => {
+      controllers.delete(task.id)
+      finish()
+      persist()
+      pump()
+    })
   }
+  while (sending < 2) {
+    const task = smallest('preparing')
+    if (!task) break
+    const hashes = prepared.get(task.id)!
+    prepared.delete(task.id)
+    sending++
+    run(task, signal => transfer(task, signal, hashes), () => { sending-- })
+  }
+  const task = smallest('queued')
+  if (task && !hashing && prepared.size < 3) {
+    hashing = true
+    run(task, signal => prepare(task, signal), () => { hashing = false })
+  } else if (!hashing && !sending && !task) clearDirectoryCache()
 }

@@ -114,6 +114,9 @@ def test_password_protected_book_download_requires_unlock(client):
     cookies = dict(client.cookies)
     client.cookies.clear()
     try:
+        metadata = client.get('/api/public/' + share['id']).json()
+        assert metadata['locked'] and metadata['share']['paths'] == []
+        assert 'locked.txt' not in str(metadata)
         assert client.get(url).status_code == 401
         assert client.head(url).status_code == 401
         assert client.post('/api/public/' + share['id'] + '/unlock', json={'password': 'Book-Password-Aa'}).status_code == 200
@@ -191,3 +194,16 @@ def test_playback_only_serves_media_files(client):
     entry = next(i for i in client.get('/api/files').json()['items'] if i['name'] == folder)
     assert entry['directory'] and 'mediaKind' not in entry
     assert client.delete('/api/shares/' + share['id']).is_success
+
+def test_acceleration_headers_follow_authorization(client):
+    settings = client.app.state.settings
+    upload(client, "加速 #.txt", b"accelerated")
+    settings.accel_prefix = "/_internal"
+    try:
+        result = client.get("/engine/files/" + quote("加速 #.txt") + "?dl")
+        assert result.content == b""
+        assert result.headers["x-accel-redirect"] == "/_internal/files/" + quote("加速 #.txt")
+        assert result.headers["content-type"] == "text/plain"
+        assert "x-accel-redirect" not in client.get("/engine/files/not-here?dl").headers
+    finally:
+        settings.accel_prefix = ""

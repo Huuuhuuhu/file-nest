@@ -22,7 +22,7 @@ def client(tmp_path_factory):
     dist = root / "dist"
     dist.mkdir()
     (dist / "index.html").write_text("File Nest", encoding="utf-8")
-    app = create_app(Settings(root / "data", dist))
+    app = create_app(Settings(root / "data", dist, test_mode=True))
     with TestClient(app) as c:
         c.headers.update(HEADERS)
         response = c.post("/api/setup", json={"password": PASSWORD})
