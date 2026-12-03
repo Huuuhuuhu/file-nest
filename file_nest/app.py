@@ -168,7 +168,9 @@ def mapped_share_path(share, path):
     if len(selected) == 1 and selected[0].endswith("/"):
         return selected[0] + path
     matches = [item for item in selected if not item.endswith("/") and item.rsplit("/", 1)[-1] == path]
-    return matches[0] if len(matches) == 1 and all(not item.endswith("/") for item in selected) else None
+    if len(matches) == 1 and all(not item.endswith("/") for item in selected):
+        return matches[0]
+    return None
 
 
 def create_app(settings: Settings | None = None) -> Starlette:
@@ -480,7 +482,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                             "Content-Type": IMAGE_TYPES[suffix] if preview == "image" else "application/pdf" if preview == "pdf" else "text/plain; charset=utf-8",
                             "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'self'",
                             "X-Frame-Options": "SAMEORIGIN"})
-        if settings.accel_prefix:
+        if settings.accel_prefix and "preview" not in request.query_params:
             headers["X-Accel-Redirect"] = settings.accel_prefix + "/" + quote(full.relative_to(settings.data).as_posix(), safe="/")
             return Response(headers=headers)
         return FileResponse(full, headers=headers, stat_result=info)
@@ -599,7 +601,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             async with lock(("upload", user_id, task_id)):
                 async with lock(("storage", user_id)):
                     store.cleanup()
-                    upload_id = bind_target(store, settings.data, user_id, path, payload)
+                    upload_id = await asyncio.to_thread(bind_target, store, settings.data, user_id, path, payload)
                     name = payload.get("name")
                     if upload_id is None and (not isinstance(name, str) or "/" in name or not safe_path(name)):
                         raise HTTPException(400, "文件名无效")
@@ -622,6 +624,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
                         response = await engine.request("POST", url, session["engine_token"], json=payload)
                         if response.status_code != 503 or time.monotonic() >= deadline:
                             break
+                        # A share change during native fs-reload can leave the rescan
+                        # scheduler asleep. Wake it once, shared across waiting uploads.
+                        now = time.monotonic()
+                        if now > deadline - 10 and now >= engine.next_reload_wakeup and "fs-reload" in response.text:
+                            engine.next_reload_wakeup = now + 60
+                            async with account_lock:
+                                await engine.reload_config()
                         await asyncio.sleep(0.15)
                     result = checked(response).json()
                 except HTTPException:

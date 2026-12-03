@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 from dataclasses import dataclass
@@ -28,7 +29,6 @@ class Settings:
     data: Path
     dist: Path
     allow_setup: bool = True
-
     accel_prefix: str = ""
     test_mode: bool = False
     reflink: bool = False
@@ -41,10 +41,7 @@ class Settings:
                    reflink=os.environ.get("FILE_NEST_REFLINK", "").lower() in ("1", "true", "yes"))
 
     def prepare(self) -> None:
-        if self.accel_prefix and (not self.accel_prefix.startswith("/") or not all(
-            part and part.strip(".") and all(c.isascii() and (c.isalnum() or c in "_-") for c in part)
-            for part in self.accel_prefix[1:].split("/")
-        )):
+        if self.accel_prefix and not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)+", self.accel_prefix):
             raise ValueError("FILE_NEST_ACCEL_PREFIX 必须是内部 URL 路径")
         self.data.mkdir(parents=True, exist_ok=True, mode=0o700)
         for name in ("state", "assets"):

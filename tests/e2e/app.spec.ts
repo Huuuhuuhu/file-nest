@@ -711,6 +711,7 @@ test('responsive navigation, no overflow, passwords keep case, logout', async ({
   await page.getByLabel('访问密码', { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page.locator('.app-shell')).toBeVisible()
+  loginCookies = await page.context().cookies()
 })
 
 test('preview images and literal text in place, with a fallback on thumbnail failure', async ({

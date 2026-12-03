@@ -5,7 +5,7 @@ import Modal from './Modal.vue'
 import StorageRing from './StorageRing.vue'
 import { api } from '../api'
 import type { StorageSummary } from '../types'
-import { size } from '../format'
+import { size, quotaInGB } from '../format'
 
 const props = defineProps<{ summary: StorageSummary | null; open: boolean; loading: boolean }>()
 const emit = defineEmits<{ open: []; close: []; saved: [summary: StorageSummary] }>()
@@ -45,9 +45,7 @@ const displayLimit = computed(() => {
   return props.summary.unlimited ? '不限额' : size(props.summary.quota)
 })
 function syncLimit() {
-  limitGB.value = props.summary?.unlimited
-    ? '0'
-    : String(Number(((props.summary?.quota || 0) / GB).toPrecision(12)))
+  limitGB.value = quotaInGB(props.summary?.quota || 0)
   error.value = ''
 }
 watch(

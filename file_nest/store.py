@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import secrets
 import sqlite3
 import time
@@ -9,6 +10,9 @@ from pathlib import Path
 
 class Store:
     def __init__(self, path: Path):
+        if os.name == "posix":
+            path.touch(mode=0o600, exist_ok=True)
+            path.chmod(0o600)
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
@@ -61,8 +65,6 @@ class Store:
         """)
         self.next_cleanup = 0.0
         self.cleanup()
-        if __import__("os").name != "nt":
-            path.chmod(0o600)
 
     def cleanup(self):
         now = time.time()

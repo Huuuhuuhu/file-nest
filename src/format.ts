@@ -15,3 +15,13 @@ export function size(bytes: number) {
   const index = Math.min(units.length, Math.floor(Math.log2(bytes) / 10))
   return (bytes / 1024 ** index).toFixed(1) + ' ' + units[index - 1]
 }
+
+export function quotaInGB(bytes: number) {
+  const value = bytes / 1024 ** 3
+  // Show the shortest decimal that round-trips to the stored byte limit.
+  for (let digits = 0; digits <= 10; digits++) {
+    const decimal = value.toFixed(digits)
+    if (Math.round(Number(decimal) * 1024 ** 3) === bytes) return decimal
+  }
+  return String(value)
+}

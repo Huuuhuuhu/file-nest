@@ -49,10 +49,11 @@ def bind_target(store, data: Path, user_id: str, path: str, payload: dict) -> st
         existing = {os.path.normcase(entry) for entry in os.listdir(directory)}
     except FileNotFoundError:
         raise HTTPException(404, "上传目录不存在")
+    existing.update(reserved)
     stem, extension = os.path.splitext(name)
     candidate = name
     for number in range(10000):
-        if os.path.normcase(candidate) not in reserved and os.path.normcase(candidate) not in existing and os.path.normcase('.' + candidate + '.PARTIAL') not in existing:
+        if os.path.normcase(candidate) not in existing and os.path.normcase('.' + candidate + '.PARTIAL') not in existing:
             break
         candidate = f"{stem} ({number + 1}){extension}"
         if len(candidate.encode('utf-8')) > 255:

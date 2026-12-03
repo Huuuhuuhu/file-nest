@@ -50,3 +50,34 @@ def test_native_thumbnail_and_safe_previews(client):
     assert client.get(public).content == thumb.content
     assert client.delete("/api/shares/" + share["id"]).is_success
     assert client.get(public).status_code == 404
+
+def test_concurrent_handshakes_share_one_quota(client):
+    import asyncio
+    import httpx
+    import uuid
+    from test_integration import HEADERS
+    account = client.post("/api/register", json={"username":"quota-concurrency","password":"Local-Quota-Test"})
+    assert account.is_success
+    size = 1024 * 1024
+    assert client.put("/api/storage", json={"limit":size}).is_success
+    cookies = dict(client.cookies)
+
+    async def race():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=client.app), base_url="http://testserver", cookies=cookies, headers=HEADERS) as caller:
+            def handshake(n):
+                chunk = base64.urlsafe_b64encode(hashlib.sha512(bytes([n])*size).digest()[:33]).decode()
+                return caller.post("/engine/files/", json={"uploadId":str(uuid.uuid4()),"name":f"{n}.bin","size":size,"hash":[chunk],"lmod":1780000000})
+            results = await asyncio.gather(handshake(1),handshake(2))
+            assert sorted(r.status_code for r in results) == [200,507]
+    client.portal.call(race)
+
+def test_new_name_reuses_native_chunks(client):
+    import uuid
+    from test_integration import upload
+    assert client.put("/api/storage", json={"limit":0}).is_success
+    data = b"identical native chunks in different named entries"
+    upload(client, "duplicate-a.bin", data, upload_id=str(uuid.uuid4()))
+    h = base64.urlsafe_b64encode(hashlib.sha512(data).digest()[:33]).decode()
+    result = client.post("/engine/files/", json={"uploadId":str(uuid.uuid4()), "name":"duplicate-b.bin", "size":len(data),"lmod":1780000000,"hash":[h]})
+    assert result.json()["hash"] == []
+    assert client.get("/engine/files/duplicate-b.bin?dl").content == data

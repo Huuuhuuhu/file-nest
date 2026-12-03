@@ -66,6 +66,7 @@ class Engine:
         self.owns_store = store is None
         self.store = store or Store(settings.data / "state/app.db")
         self.controller_token = ""
+        self.next_reload_wakeup = 0.0
         identity = settings.identity()
         if identity:
             # Preserve the original account, sessions, physical paths and native shares.
@@ -99,7 +100,11 @@ class Engine:
         data = self.settings.data
         await asyncio.to_thread(self.write_config, port)
         config_path = data / "state/copyparty.conf"
-        self.log = open(data / "state/copyparty.log", "ab")
+        descriptor = os.open(data / "state/copyparty.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        self.log = os.fdopen(descriptor, "ab")
+        if os.name == "posix":
+            os.fchmod(descriptor, 0o600)
+
         def limit_log():
             if os.fstat(self.log.fileno()).st_size >= 8 * 1024 * 1024:
                 self.log.truncate(0)
@@ -114,6 +119,7 @@ class Engine:
         self.process = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "copyparty", "-c", str(config_path),
             cwd=str(data / "state"), stdout=self.log, stderr=self.log,
+            umask=0o077 if os.name == "posix" else -1,
         )
         self.url = f"http://127.0.0.1:{port}"
         deadline = asyncio.get_running_loop().time() + 120
@@ -171,7 +177,8 @@ class Engine:
   chmod-f: {'640' if self.settings.accel_prefix else '600'}
   chmod-d: {'750' if self.settings.accel_prefix else '700'}
   xvol
-  {"reflink" if self.settings.reflink else ""}
+  {"reflink" if self.settings.reflink else "hardlink"}
+  hardlink-only
   j: 1
   snap-wri: 30
 
@@ -199,9 +206,12 @@ class Engine:
     async def refresh(self) -> None:
         """Called with the account lock held; native reload leaves transfers running."""
         await self.ensure_ready()
+        await asyncio.to_thread(self.write_config, int(self.url.rsplit(":", 1)[1]))
+        await self.reload_config()
+
+    async def reload_config(self):
         if not self.controller_token:
             self.controller_token = await self.login(self.settings.identity()["controller"], "controller")
-        await asyncio.to_thread(self.write_config, int(self.url.rsplit(":", 1)[1]))
         checked(await self.request("GET", "/?reload=cfg", self.controller_token))
 
     async def stop(self) -> None:
