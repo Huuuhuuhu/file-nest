@@ -29,9 +29,36 @@ test('private and password-shared files open interactive HTML, images, PDF and s
   const plain = '# Markdown\n<literal>'
   const html = `<!doctype html><html><body>
     <label><input type="checkbox"> 已准备</label>
-    <button onclick="document.querySelector('output').textContent='路线 B'">切换路线</button>
+    <button onclick="sessionStorage.setItem('route', '路线 B'); document.querySelector('output').textContent=sessionStorage.getItem('route')">切换路线</button>
+    <a href="https://uri.amap.com/marker?position=120,30" target="_blank" rel="noopener">查看地图</a>
+    <button id="map-resize">调整地图宽度</button><div id="map" style="width:80px"></div>
+    <span id="worker"></span><span id="blocked"></span>
     <output>路线 A</output><script>
       const box = document.querySelector('input');
+      document.querySelector('output').textContent = sessionStorage.getItem('route') || '路线 A';
+      const url = URL.createObjectURL(new Blob(["postMessage('就绪')"], {type:'text/javascript'}));
+      const worker = new Worker(url);
+      worker.onmessage = ({data}) => {
+        document.querySelector('#worker').textContent = data;
+        worker.terminate(); URL.revokeObjectURL(url);
+      };
+      document.addEventListener('securitypolicyviolation', event => {
+        if (event.blockedURI.includes('outside.example.invalid')) {
+          document.querySelector('#blocked').textContent = event.effectiveDirective;
+        }
+      });
+      new Image().src = 'https://outside.example.invalid/file-nest-preview-test.png';
+      document.getElementById('map-resize').onclick = () => {
+        const script = document.createElement('script');
+        script.src = 'https://webapi.amap.com/maps?v=2.0';
+        script.onload = () => {
+          const map = document.getElementById('map');
+          const stop = AMap.DomUtil.watchSize(map, width => map.textContent = String(width), {});
+          map.style.width = '125px';
+          document.getElementById('map-resize').onclick = () => { stop(); map.style.width = '150px' };
+        };
+        document.head.appendChild(script);
+      };
       box.checked = localStorage.getItem('packed') === 'yes';
       box.onchange = () => localStorage.setItem('packed', box.checked ? 'yes' : 'no');
     </script></body></html>`
@@ -47,12 +74,51 @@ test('private and password-shared files open interactive HTML, images, PDF and s
   ])
   await expect(page.locator('.transfer-capsule')).toContainText('上传完成')
   const openGuide = () => page.getByRole('button', { name: 'guide.HTM', exact: true }).click()
-  const frame = page.frameLocator('iframe[title="guide.HTM"]')
+  const viewer = page.locator('iframe[title="guide.HTM"]')
+  const frame = viewer.contentFrame()
   let reads = 0
   page.on('request', (req) => {
     if (req.url().includes('guide.HTM?preview')) reads++
   })
   await openGuide()
+  await expect(viewer).toHaveAttribute(
+    'sandbox',
+    'allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox',
+  )
+  await expect(viewer).toHaveAttribute('referrerpolicy', 'no-referrer')
+  await expect(frame.locator('#worker')).toHaveText('就绪')
+  await expect(frame.locator('#blocked')).toHaveText('img-src')
+  await page.route('https://webapi.amap.com/maps?v=2.0', (route) =>
+    route.fulfill({
+      contentType: 'application/javascript',
+      body: `window.AMap = { DomUtil: { watchSize(box, notify, map) {
+        const sensor = box.appendChild(document.createElement('iframe'));
+        map.resize = () => notify(box.offsetWidth);
+        map.resize();
+        return () => { sensor.remove(); map.resize = null };
+      } } };`,
+    }),
+  )
+  await frame.getByRole('button', { name: '调整地图宽度' }).click()
+  await expect(frame.locator('#map')).toHaveText('125')
+  await expect(frame.locator('#map iframe')).toHaveCount(0)
+  await frame.getByRole('button', { name: '调整地图宽度' }).click()
+  await expect(frame.locator('#map')).toHaveCSS('width', '150px')
+  await expect(frame.locator('#map')).toHaveText('125')
+  await page
+    .context()
+    .route('https://uri.amap.com/marker?*', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<title>Map destination</title>' }),
+    )
+  const popupOpened = page.waitForEvent('popup')
+  await frame.getByRole('link', { name: '查看地图' }).click()
+  const popup = await popupOpened
+  await expect(popup).toHaveTitle('Map destination')
+  expect(await popup.evaluate(() => [self.origin, window.opener === null])).toEqual([
+    'https://uri.amap.com',
+    true,
+  ])
+  await popup.close()
   await frame.getByRole('button', { name: '切换路线' }).click()
   await expect(frame.locator('output')).toHaveText('路线 B')
   expect(await frame.locator('body').evaluate(() => [self.origin, document.compatMode])).toEqual([
@@ -68,6 +134,7 @@ test('private and password-shared files open interactive HTML, images, PDF and s
   await page.getByRole('dialog').getByLabel('关闭').click()
   await openGuide()
   await expect(frame.getByLabel('已准备')).toBeChecked()
+  await expect(frame.locator('output')).toHaveText('路线 A')
   await page.getByRole('dialog').getByLabel('关闭').click()
   const { id } = await (
     await page.request.post('/api/shares', {

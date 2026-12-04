@@ -931,9 +931,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def html_viewer(request):
         # This document may run inline scripts, but has an opaque origin even if opened directly.
         return FileResponse(Path(__file__).with_name("html_viewer.html"), media_type="text/html", headers={
-            "Content-Security-Policy": "sandbox allow-scripts allow-modals; default-src 'none'; "
-                "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
-                "font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+            "Content-Security-Policy": (
+                "sandbox allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox; "
+                "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; "
+                "script-src 'unsafe-inline' 'unsafe-eval' blob: https://webapi.amap.com https://*.amap.com; "
+                "worker-src blob:; child-src blob:; frame-src 'none'; "
+                "style-src 'unsafe-inline' https://*.amap.com; "
+                "img-src data: blob: https://*.amap.com https://*.autonavi.com; "
+                "connect-src data: blob: https://*.amap.com https://*.autonavi.com; "
+                "font-src data: https://*.amap.com; media-src data: blob:"
+            ),
             "X-Frame-Options": "SAMEORIGIN",
             "Cache-Control": "no-cache",
         })

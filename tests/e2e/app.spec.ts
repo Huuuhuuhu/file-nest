@@ -821,7 +821,7 @@ test('preview images and literal text in place, with a fallback on thumbnail fai
   await dialog.getByRole('button', { name: '放大' }).click()
   await dialog.getByRole('button', { name: '关闭' }).click()
   await page.getByRole('button', { name: note, exact: true }).click()
-  expect(await dialog.locator('pre').textContent()).toBe('# 标题\n<literal>')
+  await expect.poll(() => dialog.locator('pre').textContent()).toBe('# 标题\n<literal>')
   await dialog.getByRole('button', { name: '关闭' }).click()
   await page.getByRole('button', { name: '切换外观' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')

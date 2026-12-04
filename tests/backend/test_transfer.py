@@ -46,11 +46,6 @@ def test_native_thumbnail_and_safe_previews(client):
     from file_nest.app import file_entry
     assert file_entry("guide.HTM", 2 * 1024 * 1024, 0)["previewKind"] == "html"
     assert "previewKind" not in file_entry("large.html", 2 * 1024 * 1024 + 1, 0)
-    viewer = client.get("/api/html-viewer")
-    assert viewer.status_code == 200 and viewer.headers["content-type"].startswith("text/html")
-    policy = viewer.headers["content-security-policy"]
-    assert "sandbox allow-scripts allow-modals;" in policy and "default-src 'none'" in policy
-    assert "frame-ancestors 'self'" in policy and "allow-same-origin" not in policy
     share = client.post("/api/shares", json={"kind":"files","paths":["cover.png"],"password":"Test-Thumb"}).json()
     public = f"/api/public/{share['id']}/thumb/cover.png" + version
     assert client.get(public).status_code == 401
@@ -58,6 +53,28 @@ def test_native_thumbnail_and_safe_previews(client):
     assert client.get(public).content == thumb.content
     assert client.delete("/api/shares/" + share["id"]).is_success
     assert client.get(public).status_code == 404
+
+def test_html_viewer_limits_map_resources_and_keeps_an_opaque_origin(client):
+    viewer = client.get("/api/html-viewer")
+    assert viewer.status_code == 200 and viewer.headers["content-type"].startswith("text/html")
+    assert viewer.headers["referrer-policy"] == "no-referrer"
+    directives = {}
+    for part in viewer.headers["content-security-policy"].split(";"):
+        directive, *sources = part.split()
+        directives[directive] = set(sources)
+    amap, tiles = "https://*.amap.com", "https://*.autonavi.com"
+    assert "allow-same-origin" not in directives["sandbox"]
+    assert directives == {
+        "sandbox": {"allow-scripts", "allow-modals", "allow-popups", "allow-popups-to-escape-sandbox"},
+        "default-src": {"'none'"}, "base-uri": {"'none'"}, "form-action": {"'none'"},
+        "frame-ancestors": {"'self'"}, "frame-src": {"'none'"},
+        "script-src": {"'unsafe-inline'", "'unsafe-eval'", "blob:", "https://webapi.amap.com", amap},
+        "worker-src": {"blob:"}, "child-src": {"blob:"},
+        "style-src": {"'unsafe-inline'", amap},
+        "img-src": {"data:", "blob:", amap, tiles}, "connect-src": {"data:", "blob:", amap, tiles},
+        "font-src": {"data:", amap}, "media-src": {"data:", "blob:"},
+    }
+
 
 def test_concurrent_handshakes_share_one_quota(client):
     import asyncio

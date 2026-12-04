@@ -57,7 +57,7 @@ onBeforeUnmount(() => {
       ref="frame"
       src="/api/html-viewer"
       :title="title"
-      sandbox="allow-scripts allow-modals"
+      sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox"
       referrerpolicy="no-referrer"
       @load="loaded"
     />

@@ -120,6 +120,7 @@ test('the upload menu selects a directory and dragging preserves nested and empt
       .getByRole('button', { name: '选择文件夹', exact: true })
       .click()
     await (await chooser).setFiles(directory)
+    await expect(page.locator('.transfer-capsule')).toContainText('上传完成')
     await page.getByRole('button', { name: '查看传输记录' }).click()
     await expect(page.locator('.transfer-state.done')).toHaveCount(1)
     expect(

@@ -6,29 +6,75 @@
     const channel = new MessageChannel()
     channel.port1.onmessage = ({ data: { html, saved, limit } }) => {
       channel.port1.onmessage = null
-      let items = new Map()
-      try { items = new Map(JSON.parse(saved)) } catch {}
+      let previous = new Map()
+      try { previous = new Map(JSON.parse(saved)) } catch {}
 
       // Only this document's small, browser-local state crosses the channel.
-      function save(next) {
+      function persist(next) {
         const json = JSON.stringify([...next])
         if (json.length > limit) throw new DOMException('Storage is full', 'QuotaExceededError')
-        items = next
         channel.port1.postMessage(json)
       }
-      const storage = {
-        get length() { return items.size },
-        key(index) { return [...items.keys()][index] ?? null },
-        getItem(key) { return items.get(String(key)) ?? null },
-        setItem(key, value) { save(new Map(items).set(String(key), String(value))) },
-        removeItem(key) {
-          const next = new Map(items)
-          if (next.delete(String(key))) save(next)
-        },
-        clear() { save(new Map()) },
+      function storage(items, onChange) {
+        function save(next) {
+          onChange?.(next)
+          items = next
+        }
+        return {
+          get length() { return items.size },
+          key(index) { return [...items.keys()][index] ?? null },
+          getItem(key) { return items.get(String(key)) ?? null },
+          setItem(key, value) { save(new Map(items).set(String(key), String(value))) },
+          removeItem(key) {
+            const next = new Map(items)
+            if (next.delete(String(key))) save(next)
+          },
+          clear() { save(new Map()) },
+        }
       }
       document.open()
-      Object.defineProperty(window, 'localStorage', { value: storage, configurable: true })
+      Object.defineProperties(window, {
+        localStorage: { value: storage(previous, persist), configurable: true },
+        sessionStorage: { value: storage(new Map()), configurable: true },
+      })
+      // AMap 2 measures the map and its pointer offsets in watchSize. Its legacy
+      // iframe sensor cannot access its child window in an opaque origin.
+      const adapted = new WeakSet()
+      document.addEventListener('load', event => {
+        const script = event.target
+        if (!(script instanceof HTMLScriptElement) || !script.src) return
+        const url = new URL(script.src)
+        if (
+          url.origin !== 'https://webapi.amap.com' ||
+          url.pathname !== '/maps' ||
+          url.searchParams.get('v') !== '2.0'
+        ) return
+        const util = window.AMap?.DomUtil
+        if (typeof util?.watchSize !== 'function' || adapted.has(util)) return
+        const watchSize = util.watchSize
+        util.watchSize = function (container, notify, map) {
+          const sensors = document.createDocumentFragment()
+          const layout = new Proxy(container, {
+            get(element, key) {
+              if (key === 'appendChild') {
+                return node => (node instanceof HTMLIFrameElement ? sensors : element).appendChild(node)
+              }
+              const value = Reflect.get(element, key, element)
+              return typeof value === 'function' ? value.bind(element) : value
+            },
+          })
+          // Keep the SDK's own measuring and teardown logic. Only replace its event source.
+          const stop = watchSize.call(this, layout, notify, map)
+          if (!sensors.firstChild || typeof map?.resize !== 'function') return stop
+          const observer = new ResizeObserver(() => map.resize?.())
+          observer.observe(container)
+          return () => {
+            observer.disconnect()
+            stop()
+          }
+        }
+        adapted.add(util)
+      }, true)
       document.write(html)
       document.close()
     }
