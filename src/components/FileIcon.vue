@@ -37,7 +37,7 @@ const kind = computed(() => {
   if (/^(mp3|wav|flac|m4a|ogg)$/.test(ext)) return { icon: Music2, color: 'audio' }
   if (/^(zip|7z|rar|tar|gz)$/.test(ext)) return { icon: FileArchive, color: 'archive' }
   if (/^(xls|xlsx|csv)$/.test(ext)) return { icon: Sheet, color: 'sheet' }
-  if (/^(js|ts|py|json|html|css|sh|yaml|yml)$/.test(ext)) return { icon: FileCode2, color: 'code' }
+  if (/^(js|ts|py|json|html?|css|sh|yaml|yml)$/.test(ext)) return { icon: FileCode2, color: 'code' }
   if (/^(pdf|doc|docx|md|txt|rtf)$/.test(ext)) return { icon: FileText, color: 'document' }
   return { icon: File, color: 'generic' }
 })

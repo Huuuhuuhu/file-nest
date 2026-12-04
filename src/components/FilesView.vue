@@ -32,6 +32,7 @@ import UploadButton from './UploadButton.vue'
 import Modal from './Modal.vue'
 
 const props = defineProps<{
+  userId?: string
   files: FileEntry[]
   path: string
   query: string
@@ -468,6 +469,7 @@ onBeforeUnmount(() => {
   <FilePreview
     v-if="playing?.previewKind"
     :file="playing"
+    :user-id="userId"
     :items="sortedFiles"
     @change="playing = $event"
     @close="playing = null"

@@ -8,7 +8,7 @@ export interface FileEntry {
   name: string
   path: string
   directory: boolean
-  previewKind?: 'image' | 'text' | 'pdf'
+  previewKind?: 'image' | 'text' | 'pdf' | 'html'
   mediaKind?: 'audio' | 'video'
   size: number
   modified: number

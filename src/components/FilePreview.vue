@@ -5,10 +5,22 @@ import { fileURL } from '../api'
 import { copyText } from '../clipboard'
 import type { FileEntry } from '../types'
 import Modal from './Modal.vue'
+import HtmlPreview from './HtmlPreview.vue'
 
-const props = defineProps<{ file: FileEntry; items: FileEntry[]; shareId?: string }>()
+const props = defineProps<{
+  file: FileEntry
+  items: FileEntry[]
+  shareId?: string
+  userId?: string
+}>()
 const emit = defineEmits<{ close: []; change: [entry: FileEntry] }>()
 const url = computed(() => fileURL(props.file.path, 'preview', props.shareId))
+const isHtml = computed(() => props.file.previewKind === 'html')
+const mode = ref<'web' | 'source'>('web')
+const storageKey = computed(() => {
+  const scope = props.shareId ? ['share', props.shareId] : ['user', props.userId]
+  return scope[1] ? 'file-nest:html:' + JSON.stringify([...scope, props.file.path]) : undefined
+})
 const images = computed(() => props.items.filter((item) => item.previewKind === 'image'))
 const index = computed(() => images.value.findIndex((item) => item.path === props.file.path))
 const zoom = ref(1),
@@ -32,11 +44,14 @@ watch(
     zoom.value = 1
     literal.value = error.value = ''
     copied.value = ready.value = false
-    if (props.file.previewKind !== 'text') return
+    mode.value = 'web'
+    if (props.file.previewKind !== 'text' && !isHtml.value) return
     try {
       const r = await fetch(value, { signal: read.signal })
       if (!r.ok) throw Error()
-      literal.value = await r.text()
+      const content = await r.text()
+      if (read.signal.aborted) return
+      literal.value = content
       ready.value = true
     } catch {
       if (!read.signal.aborted) error.value = '无法读取预览，可下载原文件。'
@@ -56,8 +71,26 @@ onMounted(() => window.addEventListener('keydown', keydown))
 onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
 </script>
 <template>
-  <Modal :title="file.name" wide @close="emit('close')">
+  <Modal :title="file.name" wide :class="{ 'html-preview-modal': isHtml }" @close="emit('close')">
     <div class="preview-actions">
+      <div v-if="isHtml" class="view-switch preview-modes" role="group" aria-label="HTML 预览方式">
+        <button
+          class="control text-button"
+          :class="{ active: mode === 'web' }"
+          :aria-pressed="mode === 'web'"
+          @click="mode = 'web'"
+        >
+          网页
+        </button>
+        <button
+          class="control text-button"
+          :class="{ active: mode === 'source' }"
+          :aria-pressed="mode === 'source'"
+          @click="mode = 'source'"
+        >
+          源码
+        </button>
+      </div>
       <template v-if="file.previewKind === 'image'">
         <button
           class="control icon-button"
@@ -93,7 +126,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
         </button>
       </template>
       <button
-        v-if="file.previewKind === 'text'"
+        v-if="file.previewKind === 'text' || (isHtml && mode === 'source')"
         class="control text-button"
         :disabled="!ready"
         @click="copy"
@@ -120,6 +153,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
       :src="url"
       :title="file.name"
     />
-    <pre v-else class="text-preview">{{ ready ? literal : '正在读取…' }}</pre>
+    <template v-else>
+      <HtmlPreview
+        v-if="isHtml && ready"
+        v-show="mode === 'web'"
+        :key="url"
+        :html="literal"
+        :title="file.name"
+        :storage-key="storageKey"
+      />
+      <pre v-if="!isHtml || mode === 'source' || !ready" class="text-preview">{{
+        ready ? literal : '正在读取…'
+      }}</pre>
+    </template>
   </Modal>
 </template>

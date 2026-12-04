@@ -43,6 +43,14 @@ def test_native_thumbnail_and_safe_previews(client):
     upload(client, "literal.html", b"<p>literal</p>")
     result = client.get("/engine/files/literal.html?preview")
     assert result.content == b"<p>literal</p>" and result.headers["content-type"].startswith("text/plain")
+    from file_nest.app import file_entry
+    assert file_entry("guide.HTM", 2 * 1024 * 1024, 0)["previewKind"] == "html"
+    assert "previewKind" not in file_entry("large.html", 2 * 1024 * 1024 + 1, 0)
+    viewer = client.get("/api/html-viewer")
+    assert viewer.status_code == 200 and viewer.headers["content-type"].startswith("text/html")
+    policy = viewer.headers["content-security-policy"]
+    assert "sandbox allow-scripts allow-modals;" in policy and "default-src 'none'" in policy
+    assert "frame-ancestors 'self'" in policy and "allow-same-origin" not in policy
     share = client.post("/api/shares", json={"kind":"files","paths":["cover.png"],"password":"Test-Thumb"}).json()
     public = f"/api/public/{share['id']}/thumb/cover.png" + version
     assert client.get(public).status_code == 401

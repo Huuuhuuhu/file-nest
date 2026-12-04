@@ -600,6 +600,7 @@ onBeforeUnmount(() => {
         <FilesView
           v-if="tab === 'files'"
           :key="user?.id"
+          :user-id="user?.id"
           v-model:selected="selected"
           :files="files"
           :path="path"

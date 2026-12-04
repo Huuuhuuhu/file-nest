@@ -12,7 +12,7 @@ import shutil
 import sqlite3
 import time
 from contextlib import asynccontextmanager
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from weakref import WeakValueDictionary
 from urllib.parse import quote, unquote
 
@@ -59,7 +59,8 @@ MEDIA_TYPES = {
 IMAGE_TYPES = {".png": "image/png", ".apng": "image/apng", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".svg": "image/svg+xml",
                ".bmp": "image/bmp", ".ico": "image/x-icon"}
-TEXT_EXTENSIONS = set(".txt .md .log .csv .tsv .json .xml .yaml .yml .toml .ini .conf .html .css .js .mjs .ts .tsx .jsx .vue .py .rs .go .java .kt .c .h .cpp .hpp .cs .sh .sql .rb .php .srt .vtt".split())
+HTML_EXTENSIONS = {".htm", ".html"}
+TEXT_EXTENSIONS = set(".txt .md .log .csv .tsv .json .xml .yaml .yml .toml .ini .conf .css .js .mjs .ts .tsx .jsx .vue .py .rs .go .java .kt .c .h .cpp .hpp .cs .sh .sql .rb .php .srt .vtt".split()) | HTML_EXTENSIONS
 
 
 async def body(request: Request, limit: int = MAX_JSON) -> dict:
@@ -89,7 +90,7 @@ def file_entry(path: str, size: int, modified: int, directory: bool = False) -> 
         elif ext == ".pdf":
             entry["previewKind"] = "pdf"
         elif ext in TEXT_EXTENSIONS and size <= 2 * 1024 * 1024:
-            entry["previewKind"] = "text"
+            entry["previewKind"] = "html" if ext in HTML_EXTENSIONS else "text"
     return entry
 
 
@@ -927,6 +928,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
             raise HTTPException(404, "没有缩略图")
         return Response(result.content, media_type=mime, headers=headers)
 
+    async def html_viewer(request):
+        # This document may run inline scripts, but has an opaque origin even if opened directly.
+        return FileResponse(Path(__file__).with_name("html_viewer.html"), media_type="text/html", headers={
+            "Content-Security-Policy": "sandbox allow-scripts allow-modals; default-src 'none'; "
+                "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
+                "font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+            "X-Frame-Options": "SAMEORIGIN",
+            "Cache-Control": "no-cache",
+        })
+
     async def index(request):
         path = settings.dist / "index.html"
         if not path.exists():
@@ -938,6 +949,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     routes = [
         Route("/api/status", status), Route("/api/setup", setup, methods=["POST"]),
+        Route("/api/html-viewer", html_viewer),
         Route("/api/login", login, methods=["POST"]), Route("/api/logout", logout, methods=["POST"]),
         Route("/api/register", register, methods=["POST"]),
         Route("/api/me", me, methods=["GET", "PUT"]), Route("/api/me/avatar", my_avatar),

@@ -2666,6 +2666,51 @@ input[type='checkbox'] {
   border: 0;
 }
 
+.html-preview-modal[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(1100px, calc(100vw - 32px));
+  height: min(900px, calc(100dvh - 48px));
+  overflow: hidden;
+}
+.html-preview-modal .modal-header,
+.html-preview-modal .preview-actions {
+  flex: none;
+}
+.preview-modes {
+  margin-right: auto;
+}
+.preview-modes .text-button {
+  padding: 5px 10px;
+  border-radius: 5px;
+}
+.html-preview,
+.html-preview-modal .text-preview {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  border-top: 1px solid var(--line);
+}
+.html-preview iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: white;
+  color-scheme: light;
+}
+@media (max-width: 640px) {
+  .html-preview-modal[open] {
+    width: 100%;
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+}
+
 .file-spacer {
   grid-column: 1 / -1;
   pointer-events: none;

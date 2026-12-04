@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>网页预览</title>
+<script>
+  if (window.parent !== window) {
+    const channel = new MessageChannel()
+    channel.port1.onmessage = ({ data: { html, saved, limit } }) => {
+      channel.port1.onmessage = null
+      let items = new Map()
+      try { items = new Map(JSON.parse(saved)) } catch {}
+
+      // Only this document's small, browser-local state crosses the channel.
+      function save(next) {
+        const json = JSON.stringify([...next])
+        if (json.length > limit) throw new DOMException('Storage is full', 'QuotaExceededError')
+        items = next
+        channel.port1.postMessage(json)
+      }
+      const storage = {
+        get length() { return items.size },
+        key(index) { return [...items.keys()][index] ?? null },
+        getItem(key) { return items.get(String(key)) ?? null },
+        setItem(key, value) { save(new Map(items).set(String(key), String(value))) },
+        removeItem(key) {
+          const next = new Map(items)
+          if (next.delete(String(key))) save(next)
+        },
+        clear() { save(new Map()) },
+      }
+      document.open()
+      Object.defineProperty(window, 'localStorage', { value: storage, configurable: true })
+      document.write(html)
+      document.close()
+    }
+    window.parent.postMessage('file-nest:html-viewer', location.origin, [channel.port2])
+  }
+</script>
